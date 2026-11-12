@@ -21,7 +21,7 @@ from pathlib import Path
 
 import click
 
-from . import registry, statusbar, supervisor
+from . import registry, scope, statusbar, supervisor
 from .feedback import COMMAND
 from .runner import (
     RunPlan,
@@ -236,7 +236,9 @@ def run_supervised(
             # Its output moves to the pseudo-terminal once it is up; until then
             # a failure to start at all lands here, for `_connect` to report.
             process = subprocess.Popen(
-                [sys.executable, "-I", "-m", "localghost.supervisor"],
+                scope.own_scope(
+                    [sys.executable, "-I", "-m", "localghost.supervisor"], plan.name
+                ),
                 stdin=subprocess.PIPE,
                 stdout=handle,
                 stderr=subprocess.STDOUT,

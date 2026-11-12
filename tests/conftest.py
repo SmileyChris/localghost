@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from localghost import feedback
+from localghost import feedback, scope
 
 
 @pytest.fixture(autouse=True)
@@ -54,3 +54,14 @@ def _foreground_compose_through_subprocess_run(monkeypatch):
             command, cwd=cwd, check=False
         ).returncode,
     )
+
+
+@pytest.fixture(autouse=True)
+def no_systemd_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Launch commands unwrapped, whether or not the host runs systemd.
+
+    Tests that assert on a background process's command line would otherwise
+    see a `systemd-run` prefix on a systemd host and none elsewhere.
+    `test_scope` turns it on where the wrapping itself is the subject.
+    """
+    monkeypatch.setattr(scope, "_available", lambda: False)

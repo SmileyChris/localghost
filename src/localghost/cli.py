@@ -25,7 +25,7 @@ from typing import NoReturn
 
 import click
 
-from . import forwarder, forwards, picker, registry, statusbar
+from . import forwarder, forwards, picker, registry, scope, statusbar
 from . import sessions as session_records
 from .attach import (
     Outcome,
@@ -2421,7 +2421,13 @@ def _start_forward(name: str, port: int, *, detach: bool) -> Session:
             # Its own session, so Ctrl+C here or a closed terminal never
             # reaches it; `sessions stop` signals it by pid.
             child = subprocess.Popen(
-                [sys.executable, "-I", "-m", "localghost.forward_leader", session.id],
+                scope.own_scope(
+                    [
+                        sys.executable, "-I", "-m",
+                        "localghost.forward_leader", session.id,
+                    ],
+                    name,
+                ),  # fmt: skip
                 stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
@@ -2676,8 +2682,9 @@ def _detach_host(plan: RunPlan, cwd: Path) -> None:
         with log.open("ab") as handle:
             # `start_new_session` makes the child a process-group leader, which
             # is what lets `sessions.stop` signal the group by its recorded pid.
+            # Its own scope keeps it alive when the launcher's scope ends.
             child = subprocess.Popen(
-                command,
+                scope.own_scope(command, plan.name),
                 cwd=plan.working_directory or cwd,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
