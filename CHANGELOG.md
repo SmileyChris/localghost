@@ -5,6 +5,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A host application that died without Localghost seeing it, such as one killed
+  by the kernel for lack of memory, left its route answering 502 until the next
+  `localghost` command. The bridge now checks every ten seconds that something
+  still listens on the port, and the hub shows the ghost page within about half
+  a minute. A running `run` or `forward` picks this up when it is next started.
+
 ## [4.7.0] - 2026-11-08
 
 ### Added

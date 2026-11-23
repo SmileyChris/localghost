@@ -122,6 +122,11 @@ on the host. The bridge joins the shared network, carries the ordinary Traefik
 labels, and forwards requests to `host.docker.internal`. This keeps
 host-specific routes out of the persistent hub configuration.
 
+The bridge also carries a Docker healthcheck that connects to the application's
+port. Nothing of Localghost's stays running to notice an application that dies,
+so this is what ends the route: Traefik drops the router of a container that is
+not healthy, and the hostname falls back to its ghost page.
+
 The host process must be reachable from the bridge. On a native Linux daemon a
 process bound only to loopback is not, so a foreground `run` relays to it from
 the Docker gateway address; elsewhere the route to the host is proxied by a

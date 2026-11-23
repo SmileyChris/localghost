@@ -67,6 +67,11 @@ ghost page (`503 Service Unavailable`) instead of routing to it. Start the
 application with `localghost restart <name>`, or drop the stale entry with
 `localghost sessions forget <name>` if the project is gone for good.
 
+A host application that dies on its own, for example when the kernel kills it
+for lack of memory, shows this page within about half a minute. Before that the
+route answers 502 for a moment. The application's log is kept:
+`localghost sessions logs <name>`.
+
 ## Route returns 502
 
 A 502 normally means the router matched but Traefik could not reach a valid
@@ -77,6 +82,10 @@ backend. Confirm that:
 - the process is actually listening on that port;
 - the container is running; and
 - both Traefik and the container are attached to `localghost`.
+
+For an application run on the host, a 502 that turns into the ghost page after
+about half a minute means the application stopped listening. See
+[A hostname shows "is offline"](#a-hostname-shows-is-offline-instead-of-my-app).
 
 Inspect network membership with:
 

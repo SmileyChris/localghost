@@ -370,12 +370,14 @@ def reap() -> int:
     """Take down bridges left behind by sessions whose application exited.
 
     A detached application that crashes, or every one after a reboot, leaves
-    its bridge running, and the hub keeps routing to it. The record stays so
-    its log can still be read; only the route goes.
+    its bridge running. The bridge's healthcheck already takes its route off
+    the hub, so the ghost page shows; this removes the container. The record
+    stays so its log can still be read.
     """
-    # ponytail: runs only when the CLI is used, so a crashed app shows as
-    # running on the hub until then; supervise the detached process to close
-    # that gap if it matters.
+    # ponytail: runs only when the CLI is used, so the record keeps saying
+    # running and the idle bridge stays until then. A bridge made before the
+    # healthcheck existed also keeps its route up, answering 502.
+    # Supervising the detached process would close that if it matters.
     dead = [item for item in sessions() if not alive(item)]
     _mark_dead_forwards_stopped(dead)
     stale = [item for item in dead if item.bridge_project]

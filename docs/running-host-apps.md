@@ -485,6 +485,15 @@ address and scheme Traefik recorded in `X-Forwarded-For` and
 `X-Forwarded-Proto` rather than its own view of that internal hop. When the
 foreground process exits, the bridge is removed automatically.
 
+The bridge also checks, every ten seconds, that something is still listening
+on the application's port. A detached application that dies without
+localghost seeing it, such as one killed for lack of memory, would otherwise
+leave its route answering 502. After two failed checks the bridge is reported
+unhealthy, the hub drops its route, and the hostname shows its ghost page
+within about half a minute. A server that restarts in a moment keeps its
+route. The record stays "running" in `sessions list` until the next
+`localghost` command tidies it, which removes the bridge.
+
 If a previous `localghost run` was interrupted and left a stale bridge
 container, it is detected and removed automatically before the new one
 starts.

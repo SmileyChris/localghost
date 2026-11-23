@@ -305,6 +305,31 @@ def test_bridge_passes_the_hubs_forwarded_headers_through():
     ]
 
 
+def test_bridge_health_follows_the_application_port():
+    # The hub drops the route of a container that is not healthy, so the ghost
+    # page takes over when the application dies instead of a bare 502. The
+    # probe connects the way the proxy does, to the same host and port.
+    bridge = runner.create_run_bridge_compose("demo", 8123)["services"]["bridge"]
+    health = bridge["healthcheck"]
+    assert list(health["test"]) == [
+        "CMD",
+        "nc",
+        "-z",
+        "-w",
+        "1",
+        "host.docker.internal",
+        "8123",
+    ]
+    # Cheap and slow to flap: a dev server that reloads in a moment must not
+    # lose its route, and the first check after startup must not wait a full
+    # interval.
+    assert health["interval"] == "10s"
+    assert health["timeout"] == "2s"
+    assert health["retries"] == 2
+    assert health["start_interval"] == "1s"
+    assert "start_period" in health
+
+
 def test_collision_inspects_any_router(monkeypatch):
     calls = []
 

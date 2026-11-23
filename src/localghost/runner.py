@@ -741,6 +741,33 @@ def package_manager(cwd: Path, manifest: dict[str, object]) -> str:
     return found[0]
 
 
+def _bridge_healthcheck(host_port: int) -> CommentedMap:
+    """Report the bridge unhealthy while the application is not listening.
+
+    Nothing of ours stays running to notice an application that dies, and the
+    bridge would keep the route up and answer 502. Traefik drops the route of
+    a container that is not healthy, so the hub's ghost page takes over. The
+    probe connects the way the proxy does, to the same host and port.
+
+    Slow on purpose: a connect every ten seconds costs next to nothing per
+    bridge, and two failures in a row mean an application that reloads in a
+    moment keeps its route. `start_interval` checks every second until the
+    first pass so a new bridge is not held back a whole interval.
+    """
+    return CommentedMap(
+        {
+            "test": CommentedSeq(
+                ["CMD", "nc", "-z", "-w", "1", "host.docker.internal", str(host_port)]
+            ),
+            "interval": "10s",
+            "timeout": "2s",
+            "retries": 2,
+            "start_period": "30s",
+            "start_interval": "1s",
+        }
+    )
+
+
 def create_run_bridge_compose(
     name: str, host_port: int, source_path: Path | None = None
 ) -> CommentedMap:
@@ -767,6 +794,7 @@ def create_run_bridge_compose(
     )
     service["extra_hosts"] = CommentedSeq(["host.docker.internal:host-gateway"])
     service["restart"] = "no"
+    service["healthcheck"] = _bridge_healthcheck(host_port)
     service["networks"] = CommentedSeq([PROXY_NETWORK])
     labels = [
         "traefik.enable=true",
