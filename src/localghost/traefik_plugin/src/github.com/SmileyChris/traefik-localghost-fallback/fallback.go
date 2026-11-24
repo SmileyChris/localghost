@@ -91,7 +91,7 @@ func (f *Fallback) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	// (a reserved project name), so they serve the hub's welcome page instead
 	// of a not-found ghost page.
 	if host == "localhost" || host == "127.0.0.1" || host == "localghost."+v.Suffix {
-		f.respondWelcome(rw, v, entries, wantsHTML)
+		f.respondWelcome(rw, v, entries, wantsHTML, deviceFor(req))
 		return
 	}
 	local := v.local(host)
@@ -145,6 +145,11 @@ func (v view) local(host string) string {
 type trust struct {
 	Command     string
 	Fingerprint string
+	// Pairs is the fingerprint as phones show it in certificate details:
+	// colon-separated byte pairs.
+	Pairs string
+	// RootURL is the gateway's phone-installable download of the same root.
+	RootURL string
 }
 
 // trust pins this hub's tailnet root for a reader under its suffix, read
@@ -162,11 +167,47 @@ func (f *Fallback) trust(v view) *trust {
 		return nil
 	}
 	digest := sha256.Sum256(block.Bytes)
-	fingerprint := "SHA256:" + strings.ToUpper(hex.EncodeToString(digest[:]))
+	hexDigest := strings.ToUpper(hex.EncodeToString(digest[:]))
+	pairs := make([]string, 0, len(digest))
+	for i := 0; i < len(hexDigest); i += 2 {
+		pairs = append(pairs, hexDigest[i:i+2])
+	}
 	return &trust{
 		Command:     "uvx localghost tailscale trust " + v.Suffix,
-		Fingerprint: fingerprint,
+		Fingerprint: "SHA256:" + hexDigest,
+		Pairs:       strings.Join(pairs, ":"),
+		RootURL:     "http://" + v.Home() + "/root.crt",
 	}
+}
+
+// peerOSHeader is set by the tailnet gateway, from tailscaled, to the
+// operating system the requesting device reports for itself. The gateway
+// drops any copy a client sends.
+const peerOSHeader = "X-Localghost-Peer-Os"
+
+// deviceFor guesses which phone the reader holds: "android", "ios", or ""
+// for a computer or anything unknown. The gateway's word, which comes from
+// the device's own Tailscale client, wins over the browser's User-Agent; it
+// is also the only way to tell an iPad, whose Safari claims to be a Mac. The
+// guess only orders the page, so a wrong one costs a scroll.
+func deviceFor(req *http.Request) string {
+	if name := req.Header.Get(peerOSHeader); name != "" {
+		switch strings.ToLower(name) {
+		case "android":
+			return "android"
+		case "ios":
+			return "ios"
+		}
+		return ""
+	}
+	agent := req.Header.Get("User-Agent")
+	switch {
+	case strings.Contains(agent, "Android"):
+		return "android"
+	case strings.Contains(agent, "iPhone"), strings.Contains(agent, "iPad"), strings.Contains(agent, "iPod"):
+		return "ios"
+	}
+	return ""
 }
 
 // requestHostPort splits the request's Host header into the hostname used
@@ -288,7 +329,7 @@ const pageTemplate = `<!doctype html>
          display: grid; place-items: center; background: #ffffff; color: var(--ink);
          line-height: 1.5; -webkit-font-smoothing: antialiased; }
   ::selection { background: var(--accent); color: var(--ink); }
-  main { width: min(40rem, 100%); padding: 2rem 1.25rem; }
+  main { width: min(40rem, 100%); min-width: 0; padding: 2rem 1.25rem; }
   h1 { font-family: var(--heading); font-weight: 700; font-size: 2rem;
        line-height: 1.15; margin: 0 0 1rem; text-wrap: balance; }
   h1 .quiet { color: var(--quiet); font-weight: 600; }
@@ -300,7 +341,7 @@ const pageTemplate = `<!doctype html>
   .logo { display: block; height: auto; margin: 0 auto 1.5rem; max-width: min(360px, 80vw); }
   .ghost-inline { height: 1.4em; vertical-align: -0.25em; margin-right: .15em; }
   code { font-family: var(--mono); font-size: .9em; background: var(--tint);
-         border-radius: .3rem; padding: .15rem .45rem; }
+         border-radius: .3rem; padding: .15rem .45rem; overflow-wrap: anywhere; }
   a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: .18em; }
   a:hover { color: var(--link-deep); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .25rem; }
@@ -340,6 +381,20 @@ const pageTemplate = `<!doctype html>
   .cmd-quiet { border-color: #d3dce2; color: var(--quiet); background: #f7f9fa; }
   .cmd-quiet:hover { background: #eef2f4; }
 
+  .download { display: inline-block; font-family: var(--heading); font-weight: 700;
+              background: var(--accent); color: var(--ink); text-decoration: none;
+              border-radius: .4rem; padding: .5rem 1rem; }
+  .download:hover { background: #5fc796; color: var(--ink); }
+  .fingerprint { font-family: var(--mono); font-size: .8rem; overflow-wrap: anywhere;
+                 background: var(--tint); border-radius: .4rem; padding: .5rem .75rem;
+                 margin: 0 0 1rem; }
+  .fingerprint span { display: block; color: var(--quiet); }
+  details { border-top: 1px solid var(--line); padding: .6rem .25rem; }
+  details:last-of-type { border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+  summary { font-family: var(--heading); font-weight: 700; cursor: pointer; }
+  details ol { margin: .5rem 0 0; padding-left: 1.4rem; }
+  details li { margin-bottom: .3rem; }
+
   footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.5rem;
            margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line);
            font-size: .875rem; color: var(--quiet); }
@@ -368,13 +423,17 @@ const pageTemplate = `<!doctype html>
      own <code>.localhost</code> hostname.</p>
   {{end}}
   {{with .Trust}}
+  {{if $.Device}}
+  {{template "phone-trust" $}}
+  <details>
+    <summary>On a computer instead</summary>
+    {{template "desktop-trust" $}}
+  </details>
+  {{else}}
   <h2>Trust this hub's HTTPS</h2>
-  <p><button class="cmd" data-cmd="{{.Command}}">{{.Command}}</button></p>
-  <p class="muted">It finds this hub through Tailscale, which vouches for it.
-     Without the tailscale CLI, pin the fingerprint you get from this hub's
-     owner instead, or install the
-     <a href="http://{{$.Home}}/.well-known/localghost/root.pem">root certificate</a>
-     by hand. It must be <code>{{.Fingerprint}}</code>.</p>
+  {{template "desktop-trust" $}}
+  {{template "phone-trust" $}}
+  {{end}}
   {{end}}
   {{if .Known}}
   {{if .Trust}}<h2>Projects</h2>{{end}}
@@ -474,13 +533,66 @@ type pageData struct {
 	Host    string
 	Welcome bool
 	Trust   *trust
-	Logo    template.URL
-	Icon    template.URL
-	Ghost   *pageEntry
-	Known   []pageEntry
+	// Device is "android" or "ios" when the reader seems to hold that phone.
+	Device string
+	Logo   template.URL
+	Icon   template.URL
+	Ghost  *pageEntry
+	Known  []pageEntry
 }
 
-var page = template.Must(template.New("ghost").Parse(pageTemplate))
+var page = template.Must(template.Must(template.New("ghost").Parse(pageTemplate)).Parse(trustTemplates))
+
+// trustTemplates are the two halves of the tailnet index's trust section,
+// ordered by the reader's device: a phone sees its own steps first, open.
+const trustTemplates = `
+{{define "desktop-trust"}}{{with .Trust}}
+  <p><button class="cmd" data-cmd="{{.Command}}">{{.Command}}</button></p>
+  <p class="muted">It finds this hub through Tailscale, which vouches for it.
+     Without the tailscale CLI, pin the fingerprint you get from this hub's
+     owner instead, or install the
+     <a href="http://{{$.Home}}/.well-known/localghost/root.pem">root certificate</a>
+     by hand. It must be <code>{{.Fingerprint}}</code>.</p>
+{{end}}{{end}}
+{{define "phone-trust"}}{{with .Trust}}
+  <h2 id="phone">Trust this hub on your phone</h2>
+  <p>A phone can't run the command, so install the root by hand. It only
+     vouches for names under <code>.{{$.Suffix}}</code>: the certificate itself
+     forbids every other name.</p>
+  <p><a class="download" href="{{.RootURL}}" download="localghost-{{$.Suffix}}-root.crt">Download the root certificate</a></p>
+  <p class="muted">This page arrived over plain HTTP, so before installing,
+     check the fingerprint matches <code>localghost tailscale status</code> on
+     the hub's machine:</p>
+  <p class="fingerprint">{{.Fingerprint}}<span>as a phone shows it: {{.Pairs}}</span></p>
+  <details{{if eq $.Device "android"}} open{{end}}>
+    <summary>Android</summary>
+    <ol>
+      <li>Download the certificate above. Android saves it to Downloads; it may
+          say CA certificates must be installed from Settings.</li>
+      <li>Open Settings → Security (or Security &amp; privacy) → Encryption &amp;
+          credentials → Install a certificate → <strong>CA certificate</strong>.
+          Search Settings for "CA certificate" if your phone words it differently.</li>
+      <li>Accept the warning and pick <code>localghost-{{$.Suffix}}-root.crt</code>.
+          A screen lock is required.</li>
+      <li>Check it is listed under Encryption &amp; credentials → Trusted
+          credentials → User; the downloaded file itself never shows whether
+          it was installed.</li>
+      <li>Reload the app. Chrome and Brave trust it straight away; Firefox needs
+          its "Use third party CA certificates" setting turned on.</li>
+    </ol>
+  </details>
+  <details{{if eq $.Device "ios"}} open{{end}}>
+    <summary>iPhone and iPad</summary>
+    <ol>
+      <li>Open this page in Safari and download the certificate; allow the
+          configuration profile.</li>
+      <li>Settings → Profile Downloaded → Install.</li>
+      <li>Settings → General → About → Certificate Trust Settings, and turn on
+          full trust for the Localghost <code>.{{$.Suffix}}</code> root.</li>
+    </ol>
+  </details>
+{{end}}{{end}}
+`
 
 // The URLs are typed template.URL so html/template does not neuter the
 // data: scheme in src/href attributes.
@@ -541,16 +653,28 @@ func mode(detached, isolated bool) string {
 	return m
 }
 
-func (f *Fallback) respondWelcome(rw http.ResponseWriter, v view, entries []entry, wantsHTML bool) {
+func (f *Fallback) respondWelcome(rw http.ResponseWriter, v view, entries []entry, wantsHTML bool, device string) {
 	if !wantsHTML {
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.WriteHeader(http.StatusOK)
 		fmt.Fprintf(rw, "localghost hub is running (%d remembered project(s))\n", len(entries))
+		if t := f.trust(v); t != nil {
+			fmt.Fprintf(rw, "HTTPS root: %s (%s)\n", t.RootURL, t.Fingerprint)
+		}
 		return
 	}
+	t := f.trust(v)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if t != nil {
+		// The trust section's order depends on the device, so no cache may
+		// hand one device's page to another.
+		rw.Header().Set("Vary", "User-Agent, "+peerOSHeader)
+	} else {
+		device = ""
+	}
 	rw.WriteHeader(http.StatusOK)
 	_ = page.Execute(rw, pageData{
+		Device:  device,
 		Suffix:  v.Suffix,
 		Port:    v.Port,
 		Home:    v.Home(),
@@ -558,7 +682,7 @@ func (f *Fallback) respondWelcome(rw http.ResponseWriter, v view, entries []entr
 		Title:   "localghost",
 		Host:    "localhost",
 		Welcome: true,
-		Trust:   f.trust(v),
+		Trust:   t,
 		Logo:    logoURL,
 		Icon:    ghostURL,
 		Known:   pageEntries(entries, f.onlineHosts(), v),

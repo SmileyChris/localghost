@@ -197,6 +197,16 @@ control of the gateway device, or admin rights to replace it. A client
 without the tailscale CLI falls back to DNS and should pin the download with
 the `--fingerprint` that share and `localghost tailscale status` print.
 
+Phones install the same tailnet root by hand, from the hub page.
+The gateway serves it at `http://localghost.<suffix>/root.crt`; it answers
+only fixed paths, never maps a request path onto a directory, and refuses to
+serve any root not name-constrained to exactly its suffix, so neither a key
+from the signer volume nor the unconstrained `.localhost` root can reach a
+phone, even if the gateway were misconfigured. The download is plain HTTP
+whose host split DNS chooses, so the user compares its fingerprint with the
+one `localghost tailscale status` prints from the hub's own state. A phone that
+installs it trusts only names under the suffix.
+
 Trusting a tailnet root replaces any earlier root for the same suffix: the
 superseded certificate is removed from this client's trust stores before the
 new one is written, because both mkcert and certutil identify an installed

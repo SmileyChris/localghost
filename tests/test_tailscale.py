@@ -2147,6 +2147,34 @@ def test_status_explains_a_public_suffix_instead_of_offering_trust(
     assert "Tailnet:" not in result.output
 
 
+def test_status_points_a_phone_at_the_hub_page_with_the_fingerprint(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    localhost_root = (
+        b"-----BEGIN CERTIFICATE-----\nbG9jYWxob3N0\n-----END CERTIFICATE-----\n"
+    )
+    (tmp_path / "rootCA.pem").write_bytes(localhost_root)
+    (tmp_path / "tailscale-wrk-rootCA.pem").write_bytes(CERTIFICATE_PEM)
+    monkeypatch.setattr(
+        cli_module,
+        "load_tailscale_state",
+        lambda: TailscaleState("-", "wrk", ("100.64.0.1",), {}),
+    )
+    monkeypatch.setattr(cli_module, "_tailscale_gateway_health", lambda: "healthy")
+    monkeypatch.setattr(cli_module, "_unmirrored_router_names", lambda: [])
+
+    result = CliRunner().invoke(cli, ["tailscale", "status"])
+
+    assert result.exit_code == 0, result.output
+    fingerprint = PublicCertificate.parse(CERTIFICATE_PEM).fingerprint
+    assert (
+        f"On a phone, open http://localghost.wrk/#phone and check its "
+        f"fingerprint is {fingerprint}."
+    ) in result.output
+    assert PublicCertificate.parse(localhost_root).fingerprint not in result.output
+
+
 def test_tailnet_hubs_reads_online_tagged_peers_from_the_network_map(
     monkeypatch,
 ) -> None:

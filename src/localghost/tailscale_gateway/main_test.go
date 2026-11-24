@@ -63,30 +63,124 @@ func TestDNSResponseUsesACalmTTL(t *testing.T) {
 
 func testRootCA(t *testing.T) (string, string) {
 	t.Helper()
+	return writeTestRoot(t, t.TempDir(), []string{"tail1234"})
+}
+
+// writeTestRoot mints a root in dir, name-constrained to permitted the way
+// tailnet roots are; nil permitted leaves it unconstrained, like .localhost's.
+func writeTestRoot(t *testing.T, dir string, permitted []string) (string, string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Localghost .tail1234 Development Root CA"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
+		SerialNumber:                big.NewInt(1),
+		Subject:                     pkix.Name{CommonName: "Localghost .tail1234 Development Root CA"},
+		NotBefore:                   time.Now().Add(-time.Hour),
+		NotAfter:                    time.Now().Add(time.Hour),
+		KeyUsage:                    x509.KeyUsageCertSign,
+		BasicConstraintsValid:       true,
+		IsCA:                        true,
+		PermittedDNSDomainsCritical: permitted != nil,
+		PermittedDNSDomains:         permitted,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "rootCA.pem")
+	path := filepath.Join(dir, "rootCA.pem")
 	value := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	if err := os.WriteFile(path, value, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(der)
 	return path, "SHA256:" + strings.ToUpper(hex.EncodeToString(digest[:]))
+}
+
+func TestRootCRTServesDERForPhones(t *testing.T) {
+	path, fingerprint := testRootCA(t)
+	cfg := configuration{suffix: "tail1234", rootCA: path}
+	for _, host := range []string{"localghost.tail1234", "trust.tail1234", "100.64.0.10"} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest("GET", "http://"+host+"/root.crt", nil)
+		if !serveTrust(recorder, request, cfg) {
+			t.Fatalf("expected /root.crt on %s to be handled", host)
+		}
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d", host, recorder.Code)
+		}
+		header := recorder.Header()
+		if header.Get("Content-Type") != "application/x-x509-ca-cert" ||
+			header.Get("Content-Disposition") != `attachment; filename="localghost-tail1234-root.crt"` ||
+			header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: headers = %v", host, header)
+		}
+		certificate, err := x509.ParseCertificate(recorder.Body.Bytes())
+		if err != nil {
+			t.Fatalf("%s: body is not one DER certificate: %v", host, err)
+		}
+		digest := sha256.Sum256(certificate.Raw)
+		if got := "SHA256:" + strings.ToUpper(hex.EncodeToString(digest[:])); got != fingerprint {
+			t.Fatalf("%s: fingerprint = %s, want %s", host, got, fingerprint)
+		}
+	}
+	request := httptest.NewRequest("GET", "http://demo.tail1234/root.crt", nil)
+	if serveTrust(httptest.NewRecorder(), request, cfg) {
+		t.Fatal("an application's own /root.crt belongs to the application")
+	}
+}
+
+func TestGatewayRefusesARootThatIsNotConstrainedToItsSuffix(t *testing.T) {
+	for name, permitted := range map[string][]string{
+		"unconstrained":  nil,
+		"foreign suffix": {"other"},
+		"wider":          {"tail1234", "example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := writeTestRoot(t, t.TempDir(), permitted)
+			cfg := configuration{suffix: "tail1234", rootCA: path}
+			for _, endpoint := range []string{"/root.crt", "/.well-known/localghost/root.pem", "/.well-known/localghost/hub.json"} {
+				recorder := httptest.NewRecorder()
+				request := httptest.NewRequest("GET", "http://localghost.tail1234"+endpoint, nil)
+				if !serveTrust(recorder, request, cfg) {
+					t.Fatalf("expected %s to be handled", endpoint)
+				}
+				if recorder.Code != http.StatusServiceUnavailable || strings.Contains(recorder.Body.String(), "CERTIFICATE") {
+					t.Fatalf("%s served a root not constrained to .tail1234: %d %q", endpoint, recorder.Code, recorder.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestNoKeyFileIsEverServed(t *testing.T) {
+	dir := t.TempDir()
+	path, _ := writeTestRoot(t, dir, []string{"tail1234"})
+	// The signer volume keeps the online signer's key beside the public root.
+	secret := "-----BEGIN EC PRIVATE KEY-----\nc2VjcmV0\n-----END EC PRIVATE KEY-----\n"
+	for _, name := range []string{"rootCA-key.pem", "intermediate-key.pem"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := configuration{suffix: "tail1234", rootCA: path}
+	paths := []string{
+		"/root.crt", "/.well-known/localghost/root.pem", "/.well-known/localghost/hub.json",
+		"/rootCA-key.pem", "/.well-known/localghost/rootCA-key.pem",
+		"/.well-known/localghost/../../rootCA-key.pem", "/root.crt/../rootCA-key.pem",
+		"/.well-known/localghost/intermediate-key.pem", "/root.crt?file=rootCA-key.pem",
+	}
+	for _, host := range []string{"localghost.tail1234", "trust.tail1234", "100.64.0.10"} {
+		for _, target := range paths {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest("GET", "http://"+host+target, nil)
+			serveTrust(recorder, request, cfg)
+			if body := recorder.Body.String(); strings.Contains(body, "PRIVATE KEY") || strings.Contains(body, "c2VjcmV0") {
+				t.Fatalf("%s%s leaked key material: %q", host, target, body)
+			}
+		}
+	}
 }
 
 func TestTrustHostRedirectsBrowsersToTheIndex(t *testing.T) {

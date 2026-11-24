@@ -1835,6 +1835,17 @@ def _share_trust(suffix: str, certificate: PublicCertificate) -> None:
             (" to pin the root.", "default"),
         ]
     )
+    # A phone installs the root by hand from the hub page, which arrives over
+    # plain HTTP by DNS; this terminal's copy comes from the hub's own state.
+    info(
+        [
+            ("On a phone, open ", "default"),
+            (f"http://localghost.{suffix}/#phone", LIME),
+            (" and check its fingerprint is ", "default"),
+            (certificate.fingerprint, LIME),
+            (".", "default"),
+        ]
+    )
 
 
 def _rollback_enable(

@@ -5,7 +5,27 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Phones can trust a tailnet hub's HTTPS. The hub page at
+  `http://localghost.<suffix>` gains a "Trust this hub on your phone" section
+  with the download, the fingerprint and the Android and iOS steps, and the
+  gateway serves the root as a phone-installable certificate at `/root.crt`.
+  On a phone that section comes first, with that phone's steps open. The
+  gateway learns the device's OS from Tailscale and falls back to the browser's
+  User-Agent. `localghost tailscale status` prints the fingerprint to compare it with. The
+  root still vouches only for names under the suffix. The hub image is rebuilt
+  with the release.
+
+### Changed
+
+- The tailnet gateway refuses to serve a root that is not name-constrained to
+  exactly its suffix, on every download path.
+
 ### Fixed
+
+- The hub page no longer overflows a phone's screen: long fingerprints and
+  commands wrap.
 
 - A host application that died without Localghost seeing it, such as one killed
   by the kernel for lack of memory, left its route answering 502 until the next

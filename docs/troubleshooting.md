@@ -132,6 +132,31 @@ only a browser rejects the certificate, restart it and recheck its system or NSS
 trust store. When every client fails to connect, inspect the hub logs and host
 port publication instead.
 
+## A phone shows a certificate error on the tailnet
+
+A phone that hasn't installed the hub's tailnet root rejects
+`https://<app>.<suffix>`: the page shows a certificate warning, service
+workers fail to register, and passkeys (WebAuthn) are refused. Install the
+root from `http://localghost.<suffix>` on the phone; the page has the steps.
+
+If the phone still complains after installing it:
+
+- **Android:** check Settings → Security → Encryption & credentials → Trusted
+  credentials → User lists the Localghost `.<suffix>` root. It must be
+  installed as a *CA certificate*, not a VPN & app user certificate or a Wi-Fi
+  certificate. Firefox ignores user CAs until its "Use third party CA
+  certificates" setting is on. Apps other than browsers usually ignore user
+  CAs.
+- **iOS:** installing the profile is not enough; turn on full trust under
+  Settings → General → About → Certificate Trust Settings.
+- **The fingerprint doesn't match** `localghost tailscale status`: don't
+  install it. Something else answered `localghost.<suffix>`; check the
+  tailnet's split DNS for the suffix.
+- **The hub's root changed** (after a volume prune, say): remove the old root
+  on the phone and install the current one.
+- **`root.crt` returns 503:** the gateway has no root it may serve; run
+  `localghost hub up` on the hosting machine.
+
 ## Hostname resolution or HTTP proxy problems
 
 `.localhost` is a special-use loopback domain, but local resolver or corporate

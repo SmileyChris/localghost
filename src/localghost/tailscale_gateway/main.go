@@ -338,7 +338,12 @@ func startHealth(ctx context.Context, errCh chan<- error) {
 // Traefik believes forwarded headers from the gateway, so whatever a tailnet
 // client claimed about itself is dropped and replaced with the address its
 // connection actually came from.
-func newHTTPProxy(target string) *httputil.ReverseProxy {
+//
+// peerOS, when set, names the operating system of the tailnet device that
+// sent a request (empty when unknown). It travels to Traefik as
+// peerOSHeader so the hub page can put a phone's own steps first; a client's
+// own copy of that header is always dropped.
+func newHTTPProxy(target string, peerOS func(*http.Request) string) *httputil.ReverseProxy {
 	upstream := &url.URL{Scheme: "http", Host: target}
 	return &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
@@ -349,8 +354,47 @@ func newHTTPProxy(target string) *httputil.ReverseProxy {
 			if client := request.Out.Header.Get("X-Forwarded-For"); client != "" {
 				request.Out.Header.Set("X-Real-Ip", client)
 			}
+			request.Out.Header.Del(peerOSHeader)
+			if peerOS != nil {
+				if name := peerOS(request.In); name != "" {
+					request.Out.Header.Set(peerOSHeader, name)
+				}
+			}
 		},
 	}
+}
+
+// peerOSHeader carries the requesting tailnet device's operating system, as
+// its own Tailscale client reports it ("android", "iOS", "macOS", ...).
+const peerOSHeader = "X-Localghost-Peer-Os"
+
+// hubPeerOS asks tailscaled which node sent a request for the hub's own
+// page, localghost.<suffix>, and returns the OS that node reports. Requests
+// for applications never pay for the lookup.
+func hubPeerOS(cfg configuration, whois func(context.Context, string) (string, error)) func(*http.Request) string {
+	index := "localghost." + cfg.suffix
+	return func(request *http.Request) string {
+		if requestHost(request) != index {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(request.Context(), time.Second)
+		defer cancel()
+		name, err := whois(ctx, request.RemoteAddr)
+		if err != nil {
+			return ""
+		}
+		return name
+	}
+}
+
+// requestHost is the request's hostname, lower-cased, without port, brackets
+// or a trailing dot.
+func requestHost(request *http.Request) string {
+	host := request.Host
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 }
 
 // stripForwardedHeaders removes every header Traefik would take as a proxy's
@@ -372,7 +416,20 @@ func startHTTP(ctx context.Context, server *tsnet.Server, cfg configuration, err
 		errCh <- fmt.Errorf("listening for HTTP: %w", err)
 		return
 	}
-	proxy := newHTTPProxy(cfg.httpTarget)
+	var peerOS func(*http.Request) string
+	if client, err := server.LocalClient(); err == nil {
+		peerOS = hubPeerOS(cfg, func(ctx context.Context, remoteAddr string) (string, error) {
+			who, err := client.WhoIs(ctx, remoteAddr)
+			if err != nil {
+				return "", err
+			}
+			if who.Node == nil {
+				return "", nil
+			}
+			return who.Node.Hostinfo.OS(), nil
+		})
+	}
+	proxy := newHTTPProxy(cfg.httpTarget, peerOS)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if serveTrust(w, request, cfg) {
 			return
@@ -404,11 +461,7 @@ func serveTrust(w http.ResponseWriter, request *http.Request, cfg configuration)
 	if !cfg.servesHTTPS() {
 		return false
 	}
-	host := request.Host
-	if parsed, _, err := net.SplitHostPort(host); err == nil {
-		host = parsed
-	}
-	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	host := requestHost(request)
 	index := "localghost." + cfg.suffix
 	direct := net.ParseIP(host) != nil
 	if host != index && host != "trust."+cfg.suffix && !direct {
@@ -416,7 +469,9 @@ func serveTrust(w http.ResponseWriter, request *http.Request, cfg configuration)
 	}
 	switch {
 	case request.URL.Path == "/.well-known/localghost/root.pem":
-		serveRoot(w, cfg.rootCA)
+		serveRoot(w, cfg)
+	case request.URL.Path == "/root.crt":
+		serveRootDER(w, cfg)
 	case request.URL.Path == "/.well-known/localghost/hub.json":
 		serveHub(w, cfg)
 	case host == index || direct:
@@ -430,7 +485,7 @@ func serveTrust(w http.ResponseWriter, request *http.Request, cfg configuration)
 // serveHub describes this hub to a client that reached it by node: the
 // suffix it routes and the root it signs that suffix with.
 func serveHub(w http.ResponseWriter, cfg configuration) {
-	value, _, err := loadRoot(cfg.rootCA)
+	value, _, err := loadRoot(cfg.rootCA, cfg.suffix)
 	if err != nil {
 		http.Error(w, "public root is unavailable", http.StatusServiceUnavailable)
 		return
@@ -440,7 +495,12 @@ func serveHub(w http.ResponseWriter, cfg configuration) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"suffix": cfg.suffix, "root": string(value)})
 }
 
-func loadRoot(path string) ([]byte, *x509.Certificate, error) {
+// loadRoot reads the one public root this gateway may hand out. Only a root
+// name-constrained to exactly this suffix qualifies: whoever installs it,
+// phones included, then trusts it for nothing but *.suffix. An unconstrained
+// root, such as the .localhost authority's, is refused even if the gateway
+// is pointed at one by mistake.
+func loadRoot(path, suffix string) ([]byte, *x509.Certificate, error) {
 	value, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, nil, err
@@ -453,11 +513,17 @@ func loadRoot(path string) ([]byte, *x509.Certificate, error) {
 	if err != nil || !certificate.IsCA {
 		return nil, nil, errors.New("public root is not a certificate authority")
 	}
+	if !certificate.PermittedDNSDomainsCritical ||
+		len(certificate.PermittedDNSDomains) != 1 ||
+		certificate.PermittedDNSDomains[0] != suffix ||
+		len(certificate.ExcludedDNSDomains) != 0 {
+		return nil, nil, fmt.Errorf("public root is not name-constrained to exactly .%s", suffix)
+	}
 	return value, certificate, nil
 }
 
-func serveRoot(w http.ResponseWriter, path string) {
-	value, _, err := loadRoot(path)
+func serveRoot(w http.ResponseWriter, cfg configuration) {
+	value, _, err := loadRoot(cfg.rootCA, cfg.suffix)
 	if err != nil {
 		http.Error(w, "public root is unavailable", http.StatusServiceUnavailable)
 		return
@@ -465,6 +531,21 @@ func serveRoot(w http.ResponseWriter, path string) {
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(value)
+}
+
+// serveRootDER is the root as phones install it: DER typed as a CA
+// certificate, which iOS Safari offers as a profile and Android saves for
+// Settings → Install a certificate, whose picker wants a .crt name.
+func serveRootDER(w http.ResponseWriter, cfg configuration) {
+	_, certificate, err := loadRoot(cfg.rootCA, cfg.suffix)
+	if err != nil {
+		http.Error(w, "public root is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="localghost-%s-root.crt"`, cfg.suffix))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(certificate.Raw)
 }
 
 func startTCPProxy(ctx context.Context, server *tsnet.Server, address, target string, proxyProtocol bool, errCh chan<- error) {

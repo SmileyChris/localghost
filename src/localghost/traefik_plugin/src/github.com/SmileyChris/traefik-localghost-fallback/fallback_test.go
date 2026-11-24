@@ -338,7 +338,17 @@ func TestTailnetIndexLinksUnderItsSuffixAndPinsTheRoot(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	for _, want := range []string{command, fingerprint, "//blog.tail1234", "//traefik.tail1234", "http://localghost.tail1234/.well-known/localghost/root.pem"} {
+	pairs := []string{}
+	for i := 0; i < len(fingerprint[7:]); i += 2 {
+		pairs = append(pairs, fingerprint[7+i:9+i])
+	}
+	for _, want := range []string{
+		command, fingerprint, "//blog.tail1234", "//traefik.tail1234",
+		"http://localghost.tail1234/.well-known/localghost/root.pem",
+		`id="phone"`, `href="http://localghost.tail1234/root.crt" download="localghost-tail1234-root.crt"`,
+		strings.Join(pairs, ":"), "Install a certificate", "Certificate Trust Settings",
+		"localghost-tail1234-root.crt",
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("tailnet index missing %q:\n%s", want, body)
 		}
@@ -350,9 +360,21 @@ func TestTailnetIndexLinksUnderItsSuffixAndPinsTheRoot(t *testing.T) {
 		}
 	}
 
-	// Another suffix is not this root's to vouch for.
-	if body := get(h, "localghost.other", "text/html").Body.String(); strings.Contains(body, "tailscale trust") {
-		t.Fatal("trust command shown under a foreign suffix")
+	// Another suffix is not this root's to vouch for, and this machine's own
+	// page has no tailnet root to offer.
+	for _, host := range []string{"localghost.other", "localhost"} {
+		body := get(h, host, "text/html").Body.String()
+		if strings.Contains(body, "tailscale trust") || strings.Contains(body, "root.crt") || strings.Contains(body, `id="phone"`) {
+			t.Fatalf("trust shown on %s", host)
+		}
+	}
+
+	plain := get(h, "localghost.tail1234", "*/*").Body.String()
+	if !strings.Contains(plain, "HTTPS root: http://localghost.tail1234/root.crt ("+fingerprint+")") {
+		t.Fatalf("plain-text index missing the root line:\n%s", plain)
+	}
+	if plain := get(h, "localhost", "*/*").Body.String(); strings.Contains(plain, "HTTPS root") {
+		t.Fatalf("local plain-text index offers a tailnet root:\n%s", plain)
 	}
 }
 
@@ -459,5 +481,99 @@ func TestProjectEntryUnchanged(t *testing.T) {
 	}
 	if list := get(h, "other.localhost", "text/html").Body.String(); strings.Contains(list, "→ port") {
 		t.Fatalf("project row has a port:\n%s", list)
+	}
+}
+
+func TestDeviceForPrefersTheGatewaysWordOverTheUserAgent(t *testing.T) {
+	const (
+		android = "Mozilla/5.0 (Linux; Android 14; RMX5101) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+		iphone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+		mac     = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+	)
+	cases := []struct{ peerOS, agent, want string }{
+		{"", android, "android"},
+		{"", iphone, "ios"},
+		{"", mac, ""},
+		{"", "", ""},
+		{"android", mac, "android"},
+		// An iPad's Safari claims to be a Mac; its Tailscale client does not.
+		{"iOS", mac, "ios"},
+		{"macOS", iphone, ""},
+		{"linux", android, ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest("GET", "http://localghost.tail1234/", nil)
+		req.Header.Set("User-Agent", tc.agent)
+		if tc.peerOS != "" {
+			req.Header.Set(peerOSHeader, tc.peerOS)
+		}
+		if got := deviceFor(req); got != tc.want {
+			t.Fatalf("deviceFor(%q, %q) = %q, want %q", tc.peerOS, tc.agent, got, tc.want)
+		}
+	}
+}
+
+func TestTailnetIndexPutsAPhonesOwnStepsFirst(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "rootCA.pem")
+	if err := os.WriteFile(root, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("der")}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := CreateConfig()
+	config.RegistryPath = t.TempDir()
+	config.RoutersURL = routersServing(t)
+	config.TailnetSuffix = "tail1234"
+	config.TailnetRoot = root
+	h, err := New(context.Background(), nil, config, "localghost-fallback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := func(host, peerOS string) (string, http.Header) {
+		req := httptest.NewRequest("GET", "http://"+host+"/", nil)
+		req.Header.Set("Accept", "text/html")
+		if peerOS != "" {
+			req.Header.Set(peerOSHeader, peerOS)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Body.String(), rec.Header()
+	}
+	before := func(body, first, second string) bool {
+		i, j := strings.Index(body, first), strings.Index(body, second)
+		return i >= 0 && j >= 0 && i < j
+	}
+
+	desktop, header := page("localghost.tail1234", "")
+	if !before(desktop, "tailscale trust tail1234", `id="phone"`) {
+		t.Fatal("a computer should see the trust command before the phone section")
+	}
+	if strings.Contains(desktop, "<details open>") || strings.Contains(desktop, "On a computer instead") {
+		t.Fatal("a computer's page should keep the phone steps folded")
+	}
+	if !strings.Contains(header.Get("Vary"), "User-Agent") || !strings.Contains(header.Get("Vary"), peerOSHeader) {
+		t.Fatalf("Vary = %q, want the device headers", header.Get("Vary"))
+	}
+
+	for _, tc := range []struct{ peerOS, open, shut string }{
+		{"android", "<summary>Android</summary>", "<summary>iPhone and iPad</summary>"},
+		{"iOS", "<summary>iPhone and iPad</summary>", "<summary>Android</summary>"},
+	} {
+		body, _ := page("localghost.tail1234", tc.peerOS)
+		if !before(body, `id="phone"`, "tailscale trust tail1234") {
+			t.Fatalf("%s: the phone section should come before the trust command", tc.peerOS)
+		}
+		if !strings.Contains(body, "<details open>\n    "+tc.open) {
+			t.Fatalf("%s: its own steps should be open:\n%s", tc.peerOS, body)
+		}
+		if strings.Contains(body, "<details open>\n    "+tc.shut) {
+			t.Fatalf("%s: the other phone's steps should stay folded", tc.peerOS)
+		}
+		if !before(body, "On a computer instead", "tailscale trust tail1234") {
+			t.Fatalf("%s: the trust command should fold under a computer heading", tc.peerOS)
+		}
+	}
+
+	// Without a root to offer, the device changes nothing.
+	if body, header := page("localhost", "android"); strings.Contains(body, `id="phone"`) || header.Get("Vary") != "" {
+		t.Fatal("this machine's own page has no phone section to reorder")
 	}
 }

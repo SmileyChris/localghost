@@ -176,15 +176,49 @@ command, and the download is installed only if it matches:
 uvx localghost tailscale trust tail1234 --fingerprint SHA256:1A2B…
 ```
 
-Devices without the localghost CLI (a phone, a colleague's untooled laptop)
-can open `http://localghost.tail1234` in a browser instead: the hub's page
-shows the trust command, the expected fingerprint, and a direct link to the
-root certificate for manual installation. That page arrives over the same
-DNS, so check the fingerprint against the one the hub's owner reports. Read
-over the tailnet, it lists only running projects, linked under the suffix and
-without their local folders; stopped projects stay this machine's business.
-The older `http://trust.tail1234` is deprecated: it still serves the root to
-earlier CLIs and redirects browsers to the hub's page.
+A colleague's untooled laptop can open `http://localghost.tail1234` in a
+browser instead: the hub's page shows the trust command, the expected
+fingerprint, and a direct link to the root certificate for manual
+installation. Read over the tailnet, it lists only running projects, linked
+under the suffix and without their local folders; stopped projects stay this
+machine's business. The older `http://trust.tail1234` is deprecated: it still
+serves the root to earlier CLIs and redirects browsers to the hub's page.
+
+### Trust it on a phone
+
+A phone can't run the CLI, so it installs the root by hand. Without it the
+browser rejects `https://<app>.tail1234`, and with it go everything that needs
+a secure context: service workers, passkeys (WebAuthn), camera access. Open
+`http://localghost.tail1234` on the phone: its "Trust this hub on your phone"
+section has the download, the fingerprint and the steps. On a phone the page
+puts that section first, with your phone's steps open. The gateway asks
+Tailscale which device sent the request, so even an iPad, whose Safari passes
+as a Mac, gets its own steps; other requests fall back to the browser's
+User-Agent.
+
+- **Android:** download the root, then Settings → Security (or Security &
+  privacy) → Encryption & credentials → Install a certificate → CA
+  certificate, and pick `localghost-tail1234-root.crt`. A screen lock is
+  required, and vendors word the menus differently. To confirm it took, look
+  under Encryption & credentials → Trusted credentials → User; tapping the
+  downloaded file only reopens the installer. Chrome and Brave trust it at
+  once; Firefox needs its "Use third party CA certificates" setting.
+- **iPhone and iPad:** open the page in Safari, download the root and allow
+  the profile, then Settings → Profile Downloaded → Install, then Settings →
+  General → About → Certificate Trust Settings and turn on full trust for it.
+
+The root is served at `http://localghost.tail1234/root.crt` as a DER
+certificate (`application/x-x509-ca-cert`). The phone fetches it over plain
+HTTP, and split DNS decides which device answers that name, so **compare the
+fingerprint** the page shows with the one `localghost tailscale status` prints
+on the hosting machine before installing; that copy comes from the hub's own
+state, not DNS. Phones show the fingerprint as colon-separated pairs in the
+certificate's details, and the page prints both forms.
+
+The root can only vouch for names under `.tail1234`: its Name Constraints
+extension says so and is marked critical, so a phone that trusts it trusts
+nothing else. The `.localhost` root, which has no such constraint, is never
+offered to a phone.
 
 Trusting a root again replaces the one this client had for that suffix; the
 superseded certificate leaves the trust stores first, and the `.localhost`

@@ -358,6 +358,13 @@ def test_tailscale_overlay_adds_unpublished_gateway_and_suffix_provider() -> Non
         "read_only": True,
         "volume": {},
     }
+    # The gateway serves its --root-ca to anyone on the tailnet, phones
+    # included, so it must see no other authority: neither the unconstrained
+    # .localhost root nor the offline tailnet root and its key.
+    assert {mount["source"] for mount in gateway["volumes"]} == {
+        "localghost-tailscale-state",
+        "localghost-tailnet-ca-signer",
+    }
     assert model["volumes"]["localghost-tailscale-state"]["name"] == (
         "localghost-tailscale-state-tail1234"
     )
