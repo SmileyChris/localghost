@@ -394,6 +394,10 @@ const pageTemplate = `<!doctype html>
   summary { font-family: var(--heading); font-weight: 700; cursor: pointer; }
   details ol { margin: .5rem 0 0; padding-left: 1.4rem; }
   details li { margin-bottom: .3rem; }
+  /* A whole section that folds: its heading is the summary. */
+  details.section, details.section:last-of-type { border: 0; padding: 0; margin: 0; }
+  details.section > summary { margin: 2.25rem 0 .5rem; }
+  details.section > summary h2 { display: inline; margin: 0; }
 
   footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.5rem;
            margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line);
@@ -425,8 +429,8 @@ const pageTemplate = `<!doctype html>
   {{with .Trust}}
   {{if $.Device}}
   {{template "phone-trust" $}}
-  <details>
-    <summary>On a computer instead</summary>
+  <details class="section">
+    <summary><h2>Trust this hub on a computer</h2></summary>
     {{template "desktop-trust" $}}
   </details>
   {{else}}
@@ -480,6 +484,14 @@ const pageTemplate = `<!doctype html>
 </footer>
 </main>
 <script>
+// A link to #phone, such as the one "localghost tailscale status" prints,
+// opens the folded phone section.
+const openPhone = () => {
+  const phone = document.getElementById("phone");
+  if (location.hash === "#phone" && phone) phone.open = true;
+};
+openPhone();
+addEventListener("hashchange", openPhone);
 for (const chip of document.querySelectorAll(".cmd")) {
   chip.addEventListener("click", async () => {
     try {
@@ -555,7 +567,8 @@ const trustTemplates = `
      by hand. It must be <code>{{.Fingerprint}}</code>.</p>
 {{end}}{{end}}
 {{define "phone-trust"}}{{with .Trust}}
-  <h2 id="phone">Trust this hub on your phone</h2>
+  <details class="section" id="phone"{{if $.Device}} open{{end}}>
+  <summary><h2>Trust this hub on your phone</h2></summary>
   <p>A phone can't run the command, so install the root by hand. It only
      vouches for names under <code>.{{$.Suffix}}</code>: the certificate itself
      forbids every other name.</p>
@@ -590,6 +603,7 @@ const trustTemplates = `
       <li>Settings → General → About → Certificate Trust Settings, and turn on
           full trust for the Localghost <code>.{{$.Suffix}}</code> root.</li>
     </ol>
+  </details>
   </details>
 {{end}}{{end}}
 `

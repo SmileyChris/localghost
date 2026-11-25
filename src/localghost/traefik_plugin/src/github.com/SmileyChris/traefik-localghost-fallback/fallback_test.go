@@ -546,8 +546,11 @@ func TestTailnetIndexPutsAPhonesOwnStepsFirst(t *testing.T) {
 	if !before(desktop, "tailscale trust tail1234", `id="phone"`) {
 		t.Fatal("a computer should see the trust command before the phone section")
 	}
-	if strings.Contains(desktop, "<details open>") || strings.Contains(desktop, "On a computer instead") {
-		t.Fatal("a computer's page should keep the phone steps folded")
+	if strings.Contains(desktop, " open>") || strings.Contains(desktop, "Trust this hub on a computer") {
+		t.Fatal("a computer's page should fold the whole phone section")
+	}
+	if !strings.Contains(desktop, `<details class="section" id="phone">`) {
+		t.Fatal("a computer's page should keep the phone section, folded")
 	}
 	if !strings.Contains(header.Get("Vary"), "User-Agent") || !strings.Contains(header.Get("Vary"), peerOSHeader) {
 		t.Fatalf("Vary = %q, want the device headers", header.Get("Vary"))
@@ -567,7 +570,10 @@ func TestTailnetIndexPutsAPhonesOwnStepsFirst(t *testing.T) {
 		if strings.Contains(body, "<details open>\n    "+tc.shut) {
 			t.Fatalf("%s: the other phone's steps should stay folded", tc.peerOS)
 		}
-		if !before(body, "On a computer instead", "tailscale trust tail1234") {
+		if !strings.Contains(body, `<details class="section" id="phone" open>`) {
+			t.Fatalf("%s: the phone section should be open", tc.peerOS)
+		}
+		if !before(body, "Trust this hub on a computer", "tailscale trust tail1234") {
 			t.Fatalf("%s: the trust command should fold under a computer heading", tc.peerOS)
 		}
 	}

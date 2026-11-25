@@ -191,7 +191,8 @@ browser rejects `https://<app>.tail1234`, and with it go everything that needs
 a secure context: service workers, passkeys (WebAuthn), camera access. Open
 `http://localghost.tail1234` on the phone: its "Trust this hub on your phone"
 section has the download, the fingerprint and the steps. On a phone the page
-puts that section first, with your phone's steps open. The gateway asks
+puts that section first, with your phone's steps open; on a computer it is
+folded under the trust command, and a link to `#phone` unfolds it. The gateway asks
 Tailscale which device sent the request, so even an iPad, whose Safari passes
 as a Mac, gets its own steps; other requests fall back to the browser's
 User-Agent.

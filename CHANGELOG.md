@@ -11,7 +11,8 @@ uses [Semantic Versioning](https://semver.org/).
   `http://localghost.<suffix>` gains a "Trust this hub on your phone" section
   with the download, the fingerprint and the Android and iOS steps, and the
   gateway serves the root as a phone-installable certificate at `/root.crt`.
-  On a phone that section comes first, with that phone's steps open. The
+  On a phone that section comes first, with that phone's steps open; on a
+  computer it is folded. The
   gateway learns the device's OS from Tailscale and falls back to the browser's
   User-Agent. `localghost tailscale status` prints the fingerprint to compare it with. The
   root still vouches only for names under the suffix. The hub image is rebuilt
