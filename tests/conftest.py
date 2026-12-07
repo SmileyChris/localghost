@@ -36,6 +36,21 @@ def neutral_colour_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def unnamed_terminal(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the developer's own terminal out of foreground-session wording.
+
+    Tests record sessions under real process IDs, often the test runner's
+    own, so naming its terminal would make the output depend on where pytest
+    was launched. test_terminal.py exercises the real lookup.
+    """
+    if request.module.__name__.endswith("test_terminal"):
+        return
+    monkeypatch.setattr("localghost.terminal.describe", lambda pid: None)
+
+
+@pytest.fixture(autouse=True)
 def mkcert_available(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pass the CLI's up-front mkcert check whether or not the host has it.
 

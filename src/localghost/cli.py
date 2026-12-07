@@ -25,7 +25,7 @@ from typing import NoReturn
 
 import click
 
-from . import forwarder, forwards, picker, registry, scope, statusbar
+from . import forwarder, forwards, picker, registry, scope, statusbar, terminal
 from . import sessions as session_records
 from .attach import (
     Outcome,
@@ -542,7 +542,8 @@ def _restart_forward(
     running = live_session(entry.name)
     if running is not None:
         if not running.detached:
-            message = f"{entry.name} is running in the foreground in another terminal"
+            where = _terminal_of(running)
+            message = f"{entry.name} is running in the foreground {where}"
             if not _restart_interactive():
                 raise click.ClickException(
                     f"{message}; stop it with: {COMMAND} sessions stop {entry.name}"
@@ -578,7 +579,8 @@ def _restart_entry(
     running = None if overrides["dry_run"] else live_session(entry.name)
     if running is not None:
         if not running.detached:
-            message = f"{entry.name} is running in the foreground in another terminal"
+            where = _terminal_of(running)
+            message = f"{entry.name} is running in the foreground {where}"
             if not _restart_interactive():
                 raise click.ClickException(
                     f"{message}; stop it with: {COMMAND} sessions stop {entry.name}"
@@ -783,7 +785,17 @@ def _project_mode(project: dict[str, object]) -> str:
     if _is_forward_project(project):
         return "forward"
     mode = "detached" if session["detached"] else "foreground"
-    return f"{mode} isolated" if session.get("isolated") else mode
+    if session.get("isolated"):
+        mode += " isolated"
+    pid = session.get("pid")
+    where = None if session["detached"] or not pid else terminal.describe(int(pid))
+    return f"{mode} in {where}" if where else mode
+
+
+def _terminal_of(session: Session) -> str:
+    """Where a foreground session runs: "in Ghostty (pts/0)" when knowable."""
+    where = terminal.describe(session.pid) if session.pid else None
+    return f"in {where}" if where else "in another terminal"
 
 
 def _sessions_list(as_json: bool, state: str | None = None) -> None:
@@ -889,7 +901,7 @@ def sessions_logs(target: str, follow: bool) -> None:
         return
     if not session.detached and not session.log:
         click.echo(
-            f"{session.name} is running in the foreground in another terminal; "
+            f"{session.name} is running in the foreground {_terminal_of(session)}; "
             "its output is there, not in a log."
         )
         return

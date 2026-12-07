@@ -23,6 +23,12 @@ uses [Semantic Versioning](https://semver.org/).
   however the stack was started, and `uvx localghost sessions stop <name>` for
   anything else. Click it to copy.
 
+- On Linux, `sessions list` names the terminal a foreground project runs in,
+  such as `foreground in Ghostty (pts/0)`, and `restart` and `sessions logs`
+  say "running in the foreground in Ghostty (pts/0)" instead of "in another
+  terminal". Only terminals localghost recognises are named, among them
+  Ghostty, GNOME Terminal, Konsole, kitty, WezTerm, tmux and SSH sessions.
+
 ### Changed
 
 - The tailnet gateway refuses to serve a root that is not name-constrained to

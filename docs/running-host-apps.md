@@ -322,7 +322,11 @@ application misbehaves on a pseudo-terminal.
 
 Sessions are addressed by project name; a session ID works too, and wins
 when both match. `sessions list` shows every remembered project, running
-or not; `--running` or `--stopped` narrows it to one state. `--json` gives
+or not; `--running` or `--stopped` narrows it to one state. On Linux a
+foreground project also names the terminal holding it, such as
+`foreground in Ghostty (pts/0)`, when that terminal is one localghost
+recognises; the same name replaces "another terminal" when `restart` or
+`sessions logs` points you at it. `--json` gives
 each project's registry entry with its `state` and its newest session record
 under `session`.
 
