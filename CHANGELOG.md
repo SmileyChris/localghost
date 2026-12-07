@@ -5,6 +5,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-07
+
 ### Added
 
 - Phones can trust a tailnet hub's HTTPS. The hub page at
@@ -12,11 +14,10 @@ uses [Semantic Versioning](https://semver.org/).
   with the download, the fingerprint and the Android and iOS steps, and the
   gateway serves the root as a phone-installable certificate at `/root.crt`.
   On a phone that section comes first, with that phone's steps open; on a
-  computer it is folded. The
-  gateway learns the device's OS from Tailscale and falls back to the browser's
-  User-Agent. `localghost tailscale status` prints the fingerprint to compare it with. The
-  root still vouches only for names under the suffix. The hub image is rebuilt
-  with the release.
+  computer it is folded. The gateway learns the device's OS from Tailscale and
+  falls back to the browser's User-Agent. `localghost tailscale status` prints
+  the fingerprint to compare it with. The root still vouches only for names
+  under the suffix. The hub image is rebuilt with the release.
 
 - Clicking "Running" on the hub page drops down the command that stops that
   project: `docker compose -p <name> stop` for a Compose project, which works
@@ -50,6 +51,11 @@ uses [Semantic Versioning](https://semver.org/).
   `localghost` command. The bridge now checks every ten seconds that something
   still listens on the port, and the hub shows the ghost page within about half
   a minute. A running `run` or `forward` picks this up when it is next started.
+
+- A detached app, an attached run's supervisor or a forward's leader started
+  from a short-lived systemd scope, such as an agent session, a terminal tab
+  later closed or an SSH login, was killed when that scope ended. Where a
+  systemd user manager exists they now run in a scope of their own.
 
 ## [4.7.0] - 2026-11-08
 
