@@ -248,7 +248,7 @@ func TestWelcomeShowsOnlineStateAndMode(t *testing.T) {
 		t.Fatalf("router API asked with Host %q, want traefik.localhost", askedHost)
 	}
 	for _, want := range []string{
-		`<span class="project-when running">Running in the foreground</span>`,
+		`<span class="project-when running">Running</span>`,
 		`<span class="project-when running">Running detached, isolated</span>`,
 		`<span class="project-when">Last started 26 hours ago</span>`,
 	} {

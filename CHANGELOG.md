@@ -25,6 +25,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The hub page no longer says a running project is "in the foreground". It
+  read that from how localghost last started the project, so a stack started
+  some other way, such as a plain `docker compose up -d`, was described as
+  held by a terminal that did not exist. It now reads just "Running", or
+  "Running detached" when localghost started it detached.
+
 - The hub page no longer overflows a phone's screen: long fingerprints and
   commands wrap.
 

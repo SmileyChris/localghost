@@ -513,7 +513,7 @@ for (const chip of document.querySelectorAll(".cmd")) {
       <a class="project-name" href="//{{.Hostname}}{{if $.Port}}:{{$.Port}}{{end}}">{{.Hostname}}</a>
       <span class="project-type">{{.Type}}</span>
       {{if .Directory}}<span class="project-dir">{{.Directory}}</span>{{else if .Forward}}<span class="project-dir">→ port {{.Port}}</span>{{end}}
-      {{if .Running}}<span class="project-when running">Running {{.Mode}}</span>
+      {{if .Running}}<span class="project-when running">Running{{with .Mode}} {{.}}{{end}}</span>
       {{else}}<span class="project-when">Last started {{.Relative}}</span>{{end}}
     </li>
   {{end}}
@@ -527,10 +527,14 @@ type pageEntry struct {
 	Type      string
 	Relative  string
 	Running   bool
-	Mode      string // "in the foreground" or "detached", then ", isolated"
-	Forward   bool
-	Waiting   bool // a forward whose port nothing is serving yet
-	Port      int
+	// Mode is "detached", "isolated" or "detached, isolated", or empty. The
+	// registry only records how localghost last started the project, and the
+	// stack may since have been started some other way, so the page never
+	// claims a terminal is holding it.
+	Mode    string
+	Forward bool
+	Waiting bool // a forward whose port nothing is serving yet
+	Port    int
 }
 
 // The view's values are copied in rather than embedded: Yaegi, which
@@ -657,14 +661,14 @@ func started(e entry) time.Time {
 }
 
 func mode(detached, isolated bool) string {
-	m := "in the foreground"
+	var parts []string
 	if detached {
-		m = "detached"
+		parts = append(parts, "detached")
 	}
 	if isolated {
-		m += ", isolated"
+		parts = append(parts, "isolated")
 	}
-	return m
+	return strings.Join(parts, ", ")
 }
 
 func (f *Fallback) respondWelcome(rw http.ResponseWriter, v view, entries []entry, wantsHTML bool, device string) {
