@@ -226,7 +226,7 @@ func TestWelcomeShowsOnlineStateAndMode(t *testing.T) {
 	writeEntry(t, dir, "blog", "blog.localhost")
 	writeEntry(t, dir, "shop", "shop.localhost")
 	detached := `{"hostname": "api.localhost", "name": "api", "directory": "/home/dev/api",
-  "type": "django", "last_started": "2026-01-01T00:00:00Z", "detached": true,
+  "type": "compose", "last_started": "2026-01-01T00:00:00Z", "detached": true,
   "isolated": true}`
 	if err := os.WriteFile(filepath.Join(dir, "api.json"), []byte(detached), 0o644); err != nil {
 		t.Fatal(err)
@@ -248,15 +248,19 @@ func TestWelcomeShowsOnlineStateAndMode(t *testing.T) {
 		t.Fatalf("router API asked with Host %q, want traefik.localhost", askedHost)
 	}
 	for _, want := range []string{
-		`<span class="project-when running">Running</span>`,
-		`<span class="project-when running">Running detached, isolated</span>`,
+		`<summary class="running">Running</summary>`,
+		`<summary class="running">Running detached, isolated</summary>`,
+		// A compose stack stops through Compose, however it was started;
+		// anything else through its localghost session.
+		`data-cmd="docker compose -p api stop"`,
+		`data-cmd="uvx localghost sessions stop blog"`,
 		`<span class="project-when">Last started 26 hours ago</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("welcome body missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Count(body, `class="project-when running"`) != 2 {
+	if strings.Count(body, `<summary class="running">`) != 2 || strings.Contains(body, "stop shop") {
 		t.Fatalf("only blog and api are online:\n%s", body)
 	}
 }

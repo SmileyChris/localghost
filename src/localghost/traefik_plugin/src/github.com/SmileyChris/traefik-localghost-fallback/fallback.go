@@ -368,6 +368,20 @@ const pageTemplate = `<!doctype html>
                   color: var(--quiet); white-space: nowrap; }
   .running { color: var(--link); font-weight: 600; }
   .running::before { content: "●"; margin-right: .3em; }
+  /* "Running" opens a dropdown with the command that stops the project. */
+  details.project-stop, details.project-stop:last-of-type { position: relative; border: 0;
+                    padding: 0; margin: 0; }
+  .project-stop > summary { list-style: none; font: inherit; font-weight: 600; }
+  .project-stop > summary::-webkit-details-marker { display: none; }
+  .project-stop > summary::after { content: "▾"; margin-left: .3em; }
+  .project-stop[open] > summary::after { content: "▴"; }
+  .stop-panel { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1;
+                width: max-content; max-width: min(26rem, calc(100vw - 2rem));
+                white-space: normal; text-align: left; color: var(--ink);
+                background: #fff; border: 1px solid var(--line);
+                border-radius: .5rem; padding: .75rem; box-shadow: 0 .4rem 1.2rem rgb(0 0 0 / .12); }
+  .stop-panel p { margin: 0 0 .5rem; }
+  .stop-panel p.muted { margin: .5rem 0 0; }
   .empty { color: var(--quiet); border-top: 1px solid var(--line); padding-top: .8rem; }
 
   .cmd { font-family: var(--mono); max-width: 100%; overflow-wrap: anywhere; text-align: left; background: var(--tint); border: 1px solid var(--accent);
@@ -412,6 +426,7 @@ const pageTemplate = `<!doctype html>
   @media (max-width: 30rem) {
     h1 { font-size: 1.6rem; }
     .project-when { grid-column: 1; justify-self: start; }
+    .stop-panel { right: auto; left: 0; }
   }
 </style>
 </head>
@@ -492,6 +507,19 @@ const openPhone = () => {
 };
 openPhone();
 addEventListener("hashchange", openPhone);
+// One stop dropdown at a time; a click elsewhere or Escape closes it.
+const stops = [...document.querySelectorAll(".project-stop")];
+for (const stop of stops) {
+  stop.addEventListener("toggle", () => {
+    if (stop.open) for (const other of stops) if (other !== stop) other.open = false;
+  });
+}
+document.addEventListener("click", (event) => {
+  for (const stop of stops) if (!stop.contains(event.target)) stop.open = false;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") for (const stop of stops) stop.open = false;
+});
 for (const chip of document.querySelectorAll(".cmd")) {
   chip.addEventListener("click", async () => {
     try {
@@ -513,7 +541,15 @@ for (const chip of document.querySelectorAll(".cmd")) {
       <a class="project-name" href="//{{.Hostname}}{{if $.Port}}:{{$.Port}}{{end}}">{{.Hostname}}</a>
       <span class="project-type">{{.Type}}</span>
       {{if .Directory}}<span class="project-dir">{{.Directory}}</span>{{else if .Forward}}<span class="project-dir">→ port {{.Port}}</span>{{end}}
-      {{if .Running}}<span class="project-when running">Running{{with .Mode}} {{.}}{{end}}</span>
+      {{if .Running}}<details class="project-when project-stop">
+        <summary class="running">Running{{with .Mode}} {{.}}{{end}}</summary>
+        <div class="stop-panel">
+          <p>Stop it with:</p>
+          {{if eq .Type "compose"}}<button class="cmd" data-cmd="docker compose -p {{.Name}} stop">docker compose -p {{.Name}} stop</button>
+          {{else}}<button class="cmd" data-cmd="uvx localghost sessions stop {{.Name}}">uvx localghost sessions stop {{.Name}}</button>{{end}}
+          <p class="muted">Or press Ctrl+C in the terminal running it, if there is one.</p>
+        </div>
+      </details>
       {{else}}<span class="project-when">Last started {{.Relative}}</span>{{end}}
     </li>
   {{end}}

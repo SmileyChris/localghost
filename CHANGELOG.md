@@ -18,6 +18,11 @@ uses [Semantic Versioning](https://semver.org/).
   root still vouches only for names under the suffix. The hub image is rebuilt
   with the release.
 
+- Clicking "Running" on the hub page drops down the command that stops that
+  project: `docker compose -p <name> stop` for a Compose project, which works
+  however the stack was started, and `uvx localghost sessions stop <name>` for
+  anything else. Click it to copy.
+
 ### Changed
 
 - The tailnet gateway refuses to serve a root that is not name-constrained to
