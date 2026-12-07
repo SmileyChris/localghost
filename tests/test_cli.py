@@ -683,6 +683,30 @@ def test_save_custom_command_does_not_record_an_irrelevant_detected_type(
         assert 'type = "django"' not in Path(".localghost.toml").read_text()
 
 
+def test_save_custom_command_saves_its_types_default_port(monkeypatch) -> None:
+    monkeypatch.setattr("localghost.ports.port_available", lambda port: True)
+    runner_ = CliRunner()
+    with runner_.isolated_filesystem():
+        result = runner_.invoke(
+            cli,
+            [
+                "save",
+                "--no-input",
+                "--name",
+                "demo",
+                "--type",
+                "vite",
+                "--",
+                "./serve",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        saved = Path(".localghost.toml").read_text()
+        assert "port = 5173" in saved
+        assert "type =" not in saved
+
+
 def test_save_accepts_dockerfile_as_a_type() -> None:
     runner_ = CliRunner()
     with runner_.isolated_filesystem():

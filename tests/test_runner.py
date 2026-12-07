@@ -2532,3 +2532,28 @@ def test_build_plan_validates_name_before_selecting_port(monkeypatch, tmp_path):
         runner.build_plan(tmp_path, "Bad Name!", None, 8000, ("just", "dev"))
 
     assert not isinstance(caught.value, ports.PortInUse)
+
+
+@pytest.mark.parametrize("framework", sorted(runner.DEFAULT_PORTS))
+def test_custom_command_takes_its_types_default_port(
+    monkeypatch, tmp_path, framework
+):
+    monkeypatch.setattr(ports, "port_available", lambda port: True)
+
+    # An empty directory: the type only picks the port, nothing is detected.
+    plan = runner.build_plan(
+        tmp_path, "demo", framework, None, ("just", "dev", "{port}")
+    )
+
+    expected = runner.DEFAULT_PORTS[framework]
+    assert plan.type == "custom"
+    assert plan.port == expected
+    assert plan.command == ("just", "dev", str(expected))
+
+
+def test_custom_command_port_beats_its_types_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(ports, "port_available", lambda port: True)
+
+    plan = runner.build_plan(tmp_path, "demo", "vite", 3000, ("./server",))
+
+    assert plan.port == 3000

@@ -5,6 +5,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `save` without `--run` no longer fails because the port it was given, or a
+  custom command's port, is busy at that moment.
+
+### Changed
+
+- `--type` beside a custom command now supplies that type's default port, so
+  `run --type vite -- just dev {port}` needs no `--port`. It was ignored
+  before. `--port` and a saved port still win.
+
 ## [4.8.0] - 2026-12-07
 
 ### Added

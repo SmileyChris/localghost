@@ -537,6 +537,35 @@ def test_save_keeps_a_custom_commands_port_when_it_is_busy(
     assert '"{port}"' in saved
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--type", "vite", "--", "./dev.sh"],
+        ["--port", "5173", "--", "./dev.sh"],
+        ["--type", "vite", "--", "./dev.sh", "{port}"],
+        ["--type", "html", "--port", "5173"],
+    ],
+)
+def test_save_without_run_ignores_a_busy_port(
+    monkeypatch, tmp_path, arguments
+) -> None:
+    from localghost import ports
+
+    monkeypatch.setattr(ports, "port_available", lambda port: port != 5173)
+    monkeypatch.setattr(ports, "holder", lambda port: None)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "index.html").touch()
+
+    result = CliRunner().invoke(
+        cli, ["save", "--no-input", "--name", "demo", *arguments]
+    )
+
+    # Nothing starts, so whoever holds the port now does not matter.
+    assert result.exit_code == 0, result.output
+    assert "5173" not in result.stderr
+    assert "port = 5173" in (tmp_path / ".localghost.toml").read_text()
+
+
 def test_save_isolate_writes_it_to_the_config(monkeypatch, tmp_path) -> None:
     from localghost import ports
 

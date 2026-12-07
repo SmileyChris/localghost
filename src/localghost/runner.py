@@ -253,7 +253,12 @@ def build_plan(
     pinned: Path | None = None,
     pinned_from_flag: bool = True,
     isolate: bool = False,
+    starting: bool = True,
 ) -> RunPlan:
+    """Plan a host run; `starting=False` only plans what `save` will write.
+
+    A port that was asked for is then kept even if it is busy right now.
+    """
     cwd = cwd.resolve()
     isolated = isolate and ports.isolation_available()
     if isolate and not isolated:
@@ -267,8 +272,10 @@ def build_plan(
     if command:
         project_root = cwd
         working_directory = cwd
+        # The type does not choose what runs here, only the port to expect.
+        port = port or DEFAULT_PORTS.get(framework)
         if port is None:
-            raise click.ClickException("a custom command requires --port")
+            raise click.ClickException("a custom command requires --port or --type")
         public_name = name or resolve_name(project_root)
         validate_name(public_name)
         selected_type = "custom"
@@ -279,7 +286,7 @@ def build_plan(
         flexible = any("{port}" in part for part in command)
         app_port = (
             port
-            if isolated
+            if isolated or not starting
             else ports.select_port(
                 port, strict=not flexible, name=public_name, root=project_root
             )
@@ -322,7 +329,7 @@ def build_plan(
         wanted_port = port or default_port
         app_port = (
             wanted_port
-            if isolated
+            if isolated or (not starting and port is not None)
             else ports.select_port(
                 wanted_port,
                 strict=port is not None,

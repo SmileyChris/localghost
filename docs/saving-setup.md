@@ -36,10 +36,17 @@ uvx localghost save --name checkout
 uvx localghost save --project-root backend
 ```
 
-Save a custom command with its required HTTP port:
+Save a custom command with its HTTP port:
 
 ```sh
 uvx localghost save --port 8080 -- ./server --port 8080
+```
+
+Or name a type to use its default port. The port and command are saved, the
+type is not:
+
+```sh
+uvx localghost save --type django -- ./server {port}   # port 8000
 ```
 
 Add `--run` to either form to save and then start the application. Future

@@ -154,8 +154,8 @@ command = ["./server", "--port", "{port}"]
 | `isolate` | boolean | Run the application in its own network namespace, so it keeps its port whatever else holds it. Linux with [pasta](#isolated-runs) only; elsewhere the run warns and goes ahead without. |
 
 Setting `command` makes the run a custom one: the type is reported as `custom`,
-`type` has no effect, and `port` becomes required because there is no framework
-default to fall back on. Set one or the other, not both.
+and `type` only supplies a default `port`. Without a `type`, `port` is
+required.
 
 Every key is optional, and an unrecognised key is an error rather than being
 ignored — a misspelled setting fails loudly instead of silently doing
@@ -478,6 +478,14 @@ not the one a busy run walked to.
 
 ```sh
 uvx localghost run --port 8000 -- just dev {port}
+```
+
+`--type` beside a command picks that type's default port, so `--port` can be
+left out. The command still runs as written, and the project does not have to
+look like that type. `--port` and a saved port both win over the default.
+
+```sh
+uvx localghost run --type vite -- just dev {port}   # port 5173
 ```
 
 ## How it works

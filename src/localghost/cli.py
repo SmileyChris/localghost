@@ -2597,6 +2597,7 @@ def _resolve_application(
     command: tuple[str, ...],
     isolate: bool = False,
     local_config: bool = True,
+    starting: bool = True,
 ) -> ResolvedApplication:
     """Resolve the effective application once for running and persistence."""
     cwd = working_directory or Path.cwd()
@@ -2665,6 +2666,7 @@ def _resolve_application(
         pinned=pinned,
         pinned_from_flag=root_from_flag,
         isolate=isolate or settings.isolate,
+        starting=starting,
     )
     return ResolvedApplication(
         cwd=cwd,
@@ -3887,6 +3889,7 @@ def save(
         # The shared file never inherits personal settings; a local save
         # keeps the ones already there.
         local_config=local,
+        starting=run_after and not dry_run,
     )
     assert resolved.selected_type != "compose"
     _persist_resolved_application(
