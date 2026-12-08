@@ -5,6 +5,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-09
+
 ### Fixed
 
 - Isolated runs can resolve names where the host's DNS resolver is on
