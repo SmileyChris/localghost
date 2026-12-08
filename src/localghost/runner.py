@@ -378,9 +378,10 @@ def isolation(host_port: int, app_port: int) -> tuple[str, ...]:
 
     --host-lo-to-ns-lo delivers that to the namespace's loopback, which is
     where a dev server binds; without it pasta targets the namespace's
-    public address. -T/-U none stop pasta mirroring host loopback ports into
-    the namespace, which would otherwise claim the very ports the
-    application wants -- host services are reached over the gateway instead.
+    public address. -T/-U 53 mirror only DNS into the namespace, because a
+    resolver on host loopback (systemd-resolved, dnsmasq) is what resolv.conf
+    names. Mirroring more would claim the very ports the application wants --
+    other host services are reached over the gateway instead.
     """
     return (
         "pasta",
@@ -393,9 +394,9 @@ def isolation(host_port: int, app_port: int) -> tuple[str, ...]:
         "-u",
         "none",
         "-T",
-        "none",
+        "53",
         "-U",
-        "none",
+        "53",
         "--",
         sys.executable,
         "-I",

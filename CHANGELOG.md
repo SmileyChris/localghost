@@ -7,6 +7,9 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Isolated runs can resolve names where the host's DNS resolver is on
+  loopback, such as systemd-resolved. Programs that query it directly, such
+  as the Stripe CLI and other Go binaries, failed with "connection refused".
 - `save` without `--run` no longer fails because the port it was given, or a
   custom command's port, is busy at that moment.
 

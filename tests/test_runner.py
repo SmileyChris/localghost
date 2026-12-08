@@ -2361,6 +2361,15 @@ def test_isolated_plan_keeps_the_app_port_and_routes_an_ephemeral_one(
     assert launch[-3:] == ("just", "dev", "8000")
 
 
+def test_isolation_keeps_a_loopback_dns_resolver_reachable():
+    launch = runner.isolation(41873, 8000)
+
+    # systemd-resolved and dnsmasq answer on host loopback, which resolv.conf
+    # names; Go programs such as the Stripe CLI query it directly.
+    assert launch[launch.index("-T") + 1] == "53"
+    assert launch[launch.index("-U") + 1] == "53"
+
+
 def test_isolation_without_pasta_warns_and_runs_shared(monkeypatch, tmp_path):
     monkeypatch.setattr(ports, "isolation_available", lambda: False)
     monkeypatch.setattr(ports, "port_available", lambda port: True)
