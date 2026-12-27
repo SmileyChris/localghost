@@ -389,11 +389,13 @@ Some things stay as they are:
   notices;
 - an application still attached to a terminal; and
 - what an earlier restart took down and you didn't bring back before this one.
+  If you didn't use localghost between the two, it only knows of one restart,
+  and still offers it.
 
 A Compose project counts as running when every service the hub routes to is up.
 If a restart policy brought back only some of them, the project is
 `partly running`: `sessions restore`, or `run`, starts the rest without
-stopping what is up. To take an application off the list, use
+stopping or recreating what is up; use `restart` to apply a changed Compose file. To take an application off the list, use
 `sessions stop NAME`, or `sessions forget NAME` to drop it altogether.
 
 Localghost never starts anything when you log in.

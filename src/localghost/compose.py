@@ -119,6 +119,17 @@ def hostname_on_tailnet(model: dict[str, Any], hostname: str) -> bool:
     return any(name in shared for name in owners or shared)
 
 
+def routed_services(model: dict[str, Any]) -> tuple[str, ...]:
+    """The services the hub routes to that ought to have a container."""
+    services = model.get("services") or {}
+    return tuple(
+        name
+        for name in _routed_labels(model)
+        if services[name].get("scale") != 0
+        and (services[name].get("deploy") or {}).get("replicas") != 0
+    )
+
+
 def _routed_labels(model: dict[str, Any]) -> dict[str, dict[str, str]]:
     found = {}
     for name, service in (model.get("services") or {}).items():

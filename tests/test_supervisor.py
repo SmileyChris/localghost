@@ -7,6 +7,7 @@ import select
 import signal
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -761,3 +762,19 @@ def test_an_explicit_state_directory_keeps_the_socket_with_it(
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
 
     assert Path(sessions.socket_path_for("demo")).parent == tmp_path / "sessions"
+
+
+def test_a_shutdown_heard_of_after_the_application_quit_still_counts(
+    monkeypatch,
+) -> None:
+    heard, note = os.pipe()
+    timer = threading.Timer(0.1, os.write, (note, bytes([signal.SIGTERM])))
+    os.write(note, bytes([signal.SIGCHLD]))
+    timer.start()
+    assert supervisor._was_terminated(heard)
+
+    monkeypatch.setattr(supervisor, "_SHUTDOWN_NOTICE_SECONDS", 0.05)
+    os.write(note, bytes([signal.SIGCHLD]))
+    assert not supervisor._was_terminated(heard)
+    os.close(heard)
+    os.close(note)

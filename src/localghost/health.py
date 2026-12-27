@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import http.client
+import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
 
 from . import processes
@@ -35,6 +38,17 @@ def ask(hostname: str, *, secure: bool) -> str | None:
     """
     port = hub_https_port() if secure else hub_http_port()
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_TIMEOUT)
+    expired = threading.Event()
+
+    def give_up() -> None:
+        # The socket's own timeout starts again with every byte that arrives.
+        expired.set()
+        with suppress(OSError, AttributeError):
+            connection.sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(_TIMEOUT, give_up)
+    timer.daemon = True
+    timer.start()
     try:
         connection.connect()
         if secure:
@@ -49,9 +63,13 @@ def ask(hostname: str, *, secure: bool) -> str | None:
         # A development server may build its first page only when asked for it.
         return SLOW
     except (OSError, http.client.HTTPException):
-        return SILENT
+        return SLOW if expired.is_set() else SILENT
     finally:
+        timer.cancel()
         connection.close()
+    if expired.is_set():
+        # Cut off part way, however well it had begun.
+        return SLOW
     return SILENT if status in _GATEWAY_STATUSES else RESPONDING
 
 

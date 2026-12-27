@@ -2,6 +2,9 @@
 
 import json
 import os
+import threading
+import time
+from dataclasses import replace
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -111,6 +114,7 @@ def test_a_record_from_an_older_version_is_trusted_only_within_its_boot(
     path.write_text(json.dumps(payload))
     old = store.read(session.id)
 
+    monkeypatch.setattr(processes, "started_after", lambda pid, moment: False)
     monkeypatch.setattr(processes, "boot_time", lambda: path.stat().st_mtime - 60)
     assert store.alive(old)
     monkeypatch.setattr(processes, "boot_time", lambda: path.stat().st_mtime + 60)
@@ -222,12 +226,12 @@ def test_nothing_is_offered_where_boots_cannot_be_told_apart(
 @pytest.mark.parametrize(
     ("rows", "expected"),
     [
-        (["running\ttrue\tFalse", "running\t\tFalse"], "running"),
+        (["running\ttrue\tFalse\tweb", "running\t\tFalse\tdb"], "running"),
         # A finished job the hub doesn't route to is no loss.
-        (["running\ttrue\tFalse", "exited\t\tFalse"], "running"),
-        (["exited\ttrue\tFalse", "running\t\tFalse"], "partly running"),
-        (["exited\ttrue\tFalse", "exited\t\tFalse"], "stopped"),
-        (["exited\ttrue\tFalse", "running\t\tTrue"], "stopped"),
+        (["running\ttrue\tFalse\tweb", "exited\t\tFalse\tdb"], "running"),
+        (["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"], "partly running"),
+        (["exited\ttrue\tFalse\tweb", "exited\t\tFalse\tdb"], "stopped"),
+        (["exited\ttrue\tFalse\tweb", "running\t\tTrue\tweb"], "stopped"),
         ([], "stopped"),
     ],
 )
@@ -244,9 +248,9 @@ def test_a_restart_policy_decides_whether_a_project_needs_restoring(
 ) -> None:
     for name in ("back", "partly", "down"):
         _record(tmp_path, name, mode="compose", project=name, pid=None)
-    docker["back"] = ["running\ttrue\tFalse"]
-    docker["partly"] = ["exited\ttrue\tFalse", "running\t\tFalse"]
-    docker["down"] = ["exited\ttrue\tFalse"]
+    docker["back"] = ["running\ttrue\tFalse\tweb"]
+    docker["partly"] = ["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"]
+    docker["down"] = ["exited\ttrue\tFalse\tweb"]
     reboot()
 
     store.reap()
@@ -299,8 +303,8 @@ def test_restore_starts_each_and_says_how_it_went(tmp_path, reboot, started) -> 
     assert result.exit_code == 0, result.output
     assert started["hub"] == 1
     assert started["commands"] == [
-        ["restart", "--detach", "--keep-running", "--", "api"],
-        ["restart", "--detach", "--keep-running", "--", "shop"],
+        ["restart", "--detach", "--by-name", "--keep-running", "--", "api"],
+        ["restart", "--detach", "--by-name", "--keep-running", "--", "shop"],
     ]
     assert result.stdout.splitlines() == [
         "api   forwarding to port 8000  http://api.localhost",
@@ -340,6 +344,7 @@ def test_restore_reports_one_that_crashes_as_it_starts(
         "shop: stopped soon after it started; see: localghost sessions logs shop"
         in result.stderr
     )
+    assert _names() == ["shop"], "it is still one to bring back"
 
 
 def test_restore_says_when_one_is_slow_without_failing(
@@ -466,7 +471,7 @@ def test_a_partly_running_project_is_shown_as_one(
     tmp_path, docker, monkeypatch
 ) -> None:
     _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
-    docker["shop"] = ["exited\ttrue\tFalse", "running\t\tFalse"]
+    docker["shop"] = ["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"]
 
     result = CliRunner().invoke(cli, ["sessions", "list", "--json"])
 
@@ -486,8 +491,8 @@ def test_restart_takes_several_names_once_each(tmp_path, started) -> None:
 
     assert result.exit_code == 0, result.output
     assert started["commands"] == [
-        ["restart", "--detach", "--", "shop"],
-        ["restart", "--detach", "--", "blog"],
+        ["restart", "--detach", "--by-name", "--", "shop"],
+        ["restart", "--detach", "--by-name", "--", "blog"],
     ]
 
 
@@ -570,25 +575,363 @@ def test_stop_takes_several_names_and_checks_them_first(tmp_path, monkeypatch) -
 # --- running what is missing
 
 
-def test_run_starts_the_rest_of_a_partly_running_project(
-    tmp_path, docker, monkeypatch
-) -> None:
-    old = _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
-    docker["shop"] = ["exited\ttrue\tFalse", "running\t\tFalse"]
-    (tmp_path / "shop" / "compose.yaml").write_text("services: {}\n")
-    monkeypatch.setattr(cli_module, "resolve_compose", lambda files, cwd: {})
-    monkeypatch.setattr(cli_module, "_check_compose_routing", lambda *a: None)
-    ran = []
-    monkeypatch.setattr(
-        cli_module,
-        "_run_compose",
-        lambda cwd, project, detach, **options: ran.append((project, detach)),
+@pytest.fixture
+def partial(tmp_path, monkeypatch) -> dict:
+    """A Compose project with its database up and its web service down."""
+    old = _record(
+        tmp_path, "shop", mode="compose", project="shop", pid=None, routed=("web",)
     )
+    (tmp_path / "shop" / "compose.yaml").write_text("services: {}\n")
+    model = {
+        "services": {"web": {"labels": {"traefik.enable": "true"}}, "db": {}},
+        "networks": {"localghost": {}},
+    }
+    monkeypatch.setattr(cli_module, "resolve_compose", lambda files, cwd: model)
+    monkeypatch.setattr(cli_module, "_check_compose_routing", lambda *a: None)
+    monkeypatch.setattr(cli_module, "_run_proxy", lambda *a, **k: None)
+    found = {
+        "old": old,
+        "rows": ["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"],
+        "ups": [],
+    }
 
-    result = CliRunner().invoke(cli, ["restart", "shop", "--detach", "--keep-running"])
+    def run(command, **options):
+        if command[:3] == ["docker", "ps", "--all"]:
+            return CompletedProcess(command, 0, "\n".join(found["rows"]), "")
+        if command[:2] == ["docker", "compose"] and "ps" in command:
+            up = any(row.startswith("running") for row in found["rows"])
+            return CompletedProcess(command, 0, "id" if up else "", "")
+        if "up" in command:
+            found["ups"].append(command)
+        return CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(store.subprocess, "run", run)
+    return found
+
+
+def _restart_shop():
+    return CliRunner().invoke(cli, ["restart", "shop", "--detach", "--keep-running"])
+
+
+def test_run_starts_the_rest_of_a_partly_running_project(partial) -> None:
+    result = _restart_shop()
 
     assert result.exit_code == 0, result.output
-    assert ran == [("shop", True)]
     assert "only partly running" in result.output
+    # What is up stays up, even if its configuration has changed since.
+    assert partial["ups"] == [
+        ["docker", "compose", "--project-name", "shop", "up", "--no-recreate",
+         "--detach"]
+    ]  # fmt: skip
     # The new record replaces it, so stopping either can't leave one behind.
-    assert store.read(old.id) is None
+    (record,) = store.sessions()
+    assert record.id != partial["old"].id
+    assert record.routed == ["web"]
+
+
+def test_what_runs_of_a_project_stays_on_record_if_the_rest_cannot_start(
+    partial, monkeypatch
+) -> None:
+    def no_hub(*args, **options):
+        raise click.ClickException("Docker is not running")
+
+    monkeypatch.setattr(cli_module, "_run_proxy", no_hub)
+
+    result = _restart_shop()
+
+    assert result.exit_code == 1
+    assert [item.id for item in store.sessions()] == [partial["old"].id]
+
+
+def test_a_routed_service_whose_container_was_removed_is_missing(partial) -> None:
+    partial["rows"] = ["running\t\tFalse\tdb"]
+
+    assert store.compose_state("shop") == "running"
+    assert store.compose_state("shop", ["web"]) == "partly running"
+    assert _restart_shop().exit_code == 0
+    assert len(partial["ups"]) == 1
+
+
+def test_restore_leaves_alone_what_came_back_by_itself_meanwhile(partial) -> None:
+    partial["rows"] = ["running\ttrue\tFalse\tweb", "running\t\tFalse\tdb"]
+
+    result = _restart_shop()
+
+    assert result.exit_code == 0, result.output
+    assert "shop is already running." in result.output
+    assert partial["ups"] == []
+
+
+def test_restore_reports_a_project_only_partly_brought_back(
+    tmp_path, reboot, started, monkeypatch
+) -> None:
+    _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
+    reboot()
+    states = iter(["stopped"] * 2)
+    monkeypatch.setattr(
+        store, "compose_state", lambda *a: next(states, "partly running")
+    )
+    monkeypatch.setattr(store, "alive", lambda item: True)
+    run = cli_module.subprocess.run
+
+    def start(command, **options):
+        result = run(command, **options)
+        for item in store.sessions():
+            store.update(item.id, project="shop")
+        return result
+
+    monkeypatch.setattr(cli_module.subprocess, "run", start)
+
+    result = CliRunner().invoke(cli, ["sessions", "restore"])
+
+    assert result.exit_code == 1, result.output
+    assert "shop: only partly running; see: localghost sessions logs" in result.stderr
+    assert _names() == ["shop"]
+
+
+# --- names, records and processes that could be mistaken for others
+
+
+def test_starting_several_goes_by_name_even_if_it_is_a_session_id(
+    tmp_path, monkeypatch
+) -> None:
+    other = _record(tmp_path, "other")
+    _record(tmp_path, other.id, pid=GONE)
+    chosen = []
+    monkeypatch.setattr(
+        cli_module, "_restart_entry", lambda ctx, entry, **k: chosen.append(entry.name)
+    )
+
+    CliRunner().invoke(cli, ["restart", other.id])
+    CliRunner().invoke(cli, ["restart", "--by-name", other.id])
+
+    assert chosen == ["other", other.id]
+
+
+def test_a_process_younger_than_an_older_record_is_not_its_own(tmp_path) -> None:
+    session = _record(tmp_path, "shop")
+    store.update(session.id, identity="")
+    path = store._path(session.id)
+    assert store.alive(store.read(session.id))
+
+    # Written hours before this process began, though in the same boot.
+    began = processes.boot_time() + 1
+    os.utime(path, (began, began))
+    if not processes.started_after(os.getpid(), began):
+        pytest.skip("this process began with the machine, or can't be dated")
+    assert not store.alive(store.read(session.id))
+
+
+def test_stopping_leaves_alone_a_process_it_cannot_identify(
+    tmp_path, monkeypatch
+) -> None:
+    session = _record(tmp_path, "shop")
+    monkeypatch.setattr(processes, "identity", lambda pid: "")
+    for kill in ("kill", "killpg"):
+        monkeypatch.setattr(
+            store.os, kill, lambda pid, number: number and pytest.fail("signalled")
+        )
+
+    with pytest.raises(click.ClickException, match="can't tell whether process"):
+        store.stop(session)
+
+    assert store.read(session.id) is not None
+
+
+def test_a_mac_process_is_dated_whatever_the_time_zone(monkeypatch) -> None:
+    given = []
+
+    def run(command, **options):
+        given.append(options["env"])
+        return CompletedProcess(command, 0, "Mon Dec 28 01:00:00 2026\n", "")
+
+    monkeypatch.setattr(processes.sys, "platform", "darwin")
+    monkeypatch.setattr(processes.subprocess, "run", run)
+    monkeypatch.setenv("TZ", "Pacific/Auckland")
+
+    assert processes.identity(4321).endswith(":Mon Dec 28 01:00:00 2026")
+    assert given[0]["TZ"] == "UTC0"
+
+
+def test_a_removed_record_is_not_written_back_by_a_late_update(tmp_path) -> None:
+    session = _record(tmp_path, "shop")
+    waiting = threading.Event()
+
+    def remove() -> None:
+        waiting.set()
+        store.discard_by_id(session.id)
+
+    with store._locked(session.id):
+        remover = threading.Thread(target=remove)
+        remover.start()
+        assert waiting.wait(5)
+        time.sleep(0.1)
+        # As a writer that read the record just before it was to go.
+        assert store.read(session.id) is not None
+        store.save(session)
+    remover.join(5)
+
+    assert store.read(session.id) is None
+    assert store.update(session.id, route="up") is None
+    assert list(store.state_dir().glob(f"{session.id}*")) == []
+
+
+def test_an_update_keeps_what_a_later_version_recorded(tmp_path) -> None:
+    session = _record(tmp_path, "shop")
+    path = store._path(session.id)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "colour": "lime"}))
+
+    store.update(session.id, route="up")
+
+    payload = json.loads(path.read_text())
+    assert (payload["colour"], payload["route"]) == ("lime", "up")
+
+
+# --- when Docker doesn't do as it is told
+
+
+@pytest.fixture
+def broken_docker(monkeypatch) -> None:
+    monkeypatch.setattr(
+        store.subprocess,
+        "run",
+        lambda command, **options: CompletedProcess(
+            command, 0 if "ps" in command and "--all" not in command else 1,
+            "id", "no daemon",
+        ),
+    )  # fmt: skip
+
+
+def test_a_project_docker_could_not_stop_keeps_its_session(
+    tmp_path, broken_docker
+) -> None:
+    session = _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
+
+    with pytest.raises(click.ClickException, match="so its session is kept"):
+        store.stop(session)
+
+    assert store.read(session.id) is not None
+    assert store.clean() == 0, "nor is it cleared while Docker can't say"
+
+
+def test_a_bridge_docker_could_not_remove_is_tried_again(
+    tmp_path, broken_docker, monkeypatch, capsys
+) -> None:
+    session = _record(
+        tmp_path, "shop", pid=GONE, bridge_project="bridge", bridge_yaml="x"
+    )
+
+    assert store.reap() == 0
+    assert store.read(session.id).bridge_project == "bridge"
+    assert capsys.readouterr().err == ""
+
+    store.stop(session)
+    assert "shop has stopped, but Docker kept its bridge: no daemon" in (
+        capsys.readouterr().err
+    )
+    monkeypatch.setattr(
+        store.subprocess, "run", lambda command, **o: CompletedProcess(command, 0)
+    )
+    assert store.reap() == 1
+    assert store.read(session.id).bridge_project is None
+
+
+def test_an_old_record_never_takes_down_the_bridge_of_a_new_run(
+    tmp_path, monkeypatch
+) -> None:
+    _record(tmp_path, "shop", pid=GONE, bridge_project="bridge", bridge_yaml="x")
+    _record(tmp_path, "shop", bridge_project="bridge", bridge_yaml="x")
+    monkeypatch.setattr(store, "_stop_bridge", lambda item: pytest.fail("taken down"))
+
+    assert store.reap() == 0
+
+
+# --- a forward whose leader is still coming up
+
+
+def test_a_starting_forward_is_neither_cleaned_nor_restarted(tmp_path) -> None:
+    session = _record(tmp_path, "api", mode="forward", cwd=None, pid=None)
+
+    store.reap()
+    assert store.clean() == 0
+    assert store.read(session.id) is not None
+    assert registry.entries()[0].forward_state is None
+    result = CliRunner().invoke(cli, ["restart", "api"])
+    assert result.exit_code == 1
+    assert "api is still starting" in result.output
+
+
+def test_a_forward_that_never_started_is_not_brought_back(tmp_path, reboot) -> None:
+    _record(tmp_path, "api", mode="forward", cwd=None, pid=None)
+    reboot()
+
+    assert _names() == []
+
+
+# --- status
+
+
+def test_status_lists_a_lost_session_with_no_registry_entry(
+    tmp_path, reboot, monkeypatch
+) -> None:
+    _record(tmp_path, "shop", pid=GONE)
+    registry.forget("shop")
+    reboot()
+    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: False)
+
+    result = CliRunner().invoke(cli, ["status"])
+
+    assert "Running before the restart\nshop.localhost: " in result.stdout
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_status_tells_what_it_can_without_docker(
+    tmp_path, reboot, monkeypatch, flags
+) -> None:
+    def no_docker():
+        raise click.ClickException("Cannot connect to the Docker daemon")
+
+    _record(tmp_path, "shop", pid=GONE)
+    reboot()
+    monkeypatch.setattr(cli_module, "proxy_is_running", no_docker)
+
+    result = CliRunner().invoke(cli, ["status", *flags])
+
+    assert result.exit_code == 1
+    assert "Cannot connect to the Docker daemon" in result.stderr
+    if flags:
+        payload = json.loads(result.stdout)
+        assert payload["hub"] == "unknown"
+        assert payload["remembered"][0]["restorable"] is True
+    else:
+        assert "Hub: unknown" in result.stdout
+        assert "Running before the restart" in result.stdout
+
+
+def test_status_lists_a_running_application_the_hub_has_dropped(
+    tmp_path, monkeypatch
+) -> None:
+    for name in ("blog", "shop"):
+        _record(tmp_path, name)
+    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: True)
+    monkeypatch.setattr(
+        cli_module, "active_routes", lambda: [Route("blog.localhost", "port 8000")]
+    )
+    monkeypatch.setattr(health, "ask", lambda hostname, *, secure: "not responding")
+    monkeypatch.setattr(health, "STARTING_SECONDS", 0.0)
+
+    result = CliRunner().invoke(cli, ["status"])
+
+    dropped = result.stdout.partition("Running without a route\n")[2]
+    assert dropped.startswith(f"shop.localhost: {tmp_path / 'shop'}  (not responding")
+    assert "blog.localhost" not in dropped
+
+
+def test_saving_does_not_change_when_a_project_last_started(tmp_path) -> None:
+    _record(tmp_path, "shop")
+    (entry,) = registry.entries()
+    registry.restore(replace(entry, last_started="2026-12-01T09:00:00+13:00"))
+
+    registry.record("shop", tmp_path / "shop", "host")
+
+    assert registry.entries()[0].last_started == "2026-12-01T09:00:00+13:00"

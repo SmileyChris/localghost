@@ -6,6 +6,7 @@ all across a reboot, where a recorded one may belong to any other program.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -52,9 +53,26 @@ def identity(pid: int) -> str:
     return f"{boot_id()}:{started}" if started else ""
 
 
+def started_after(pid: int, moment: float) -> bool:
+    """Whether `pid` clearly began later than `moment`, a Unix time."""
+    if not sys.platform.startswith("linux") or not boot_time():
+        return False
+    ticks = identity(pid).rpartition(":")[2]
+    if not ticks:
+        return False
+    # Both ends are rounded, and the clock may have been set since.
+    began = boot_time() + int(ticks) / os.sysconf("SC_CLK_TCK")
+    return began > moment + 60
+
+
 def _output(command: list[str]) -> str:
+    # `ps` words a start time in the caller's own time zone and language, which
+    # must not make one process look like two.
+    environment = {**os.environ, "TZ": "UTC0", "LC_ALL": "C"}
     try:
-        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        result = subprocess.run(
+            command, check=False, capture_output=True, text=True, env=environment
+        )
     except OSError:
         return ""
     return result.stdout.strip() if result.returncode == 0 else ""

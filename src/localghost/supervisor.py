@@ -57,6 +57,8 @@ _CLIENT_BACKLOG = 1 << 20
 _LOG_LIMIT = 16 << 20
 _DRAIN_SECONDS = 0.05
 _FLUSH_SECONDS = 2.0
+# How much later than its application this may hear that the machine is going down.
+_SHUTDOWN_NOTICE_SECONDS = 1.0
 _FIRST_CLIENT_SECONDS = 15.0
 
 
@@ -412,12 +414,18 @@ def serve(spec: dict[str, object]) -> int:
         sessions.discard_by_id(spec["session"])
     else:
         # Nobody saw how it ended, so the record stays to find its log by.
-        try:
-            signals = os.read(heard, 65536)
-        except BlockingIOError:
-            signals = b""
-        sessions.mark_ended(spec["session"], terminated=signal.SIGTERM in signals)
+        sessions.mark_ended(spec["session"], terminated=_was_terminated(heard))
     return status
+
+
+def _was_terminated(heard: int) -> bool:
+    """Whether this process was told to stop, waiting a moment to hear of it."""
+    deadline = time.monotonic() + _SHUTDOWN_NOTICE_SECONDS
+    while (left := deadline - time.monotonic()) > 0:
+        ready, _, _ = select.select([heard], [], [], left)
+        if ready and signal.SIGTERM in os.read(heard, 65536):
+            return True
+    return False
 
 
 def main() -> int:

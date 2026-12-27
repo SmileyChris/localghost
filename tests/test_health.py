@@ -1,5 +1,7 @@
 """How an application is doing, as asked of the hub."""
 
+import contextlib
+import socket
 import threading
 import time
 from datetime import datetime, timedelta
@@ -125,3 +127,24 @@ def test_a_compose_project_is_judged_by_a_hostname_it_routes() -> None:
     assert health.project_hostname("blog", routes) == "blog.localhost"
     assert health.project_hostname("shop", routes) == "api.localhost"
     assert health.project_hostname("other", routes) == "other.localhost"
+
+
+def test_an_answer_that_trickles_in_does_not_hold_up_the_rest(monkeypatch) -> None:
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def trickle() -> None:
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError):
+            connection.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            for _ in range(100):
+                connection.sendall(b"x")
+                time.sleep(0.05)
+
+    threading.Thread(target=trickle, daemon=True).start()
+    monkeypatch.setenv("LOCALGHOST_HTTP_PORT", str(listener.getsockname()[1]))
+    monkeypatch.setattr(health, "_TIMEOUT", 0.2)
+    began = time.monotonic()
+
+    assert ASK("shop.localhost", secure=False) == "slow to respond"
+    assert time.monotonic() - began < 2
+    listener.close()

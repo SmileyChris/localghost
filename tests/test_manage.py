@@ -235,7 +235,9 @@ def test_clean_tears_down_the_bridge_of_a_dead_session(tmp_path, monkeypatch) ->
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append(command),
+        lambda command, **kwargs: (
+            calls.append(command) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     assert clean() == 1
@@ -260,7 +262,9 @@ def test_reap_takes_down_only_bridges_whose_application_exited(
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append(command),
+        lambda command, **kwargs: (
+            calls.append(command) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     assert session_store.reap() == 1
@@ -278,7 +282,9 @@ def test_sessions_list_reaps_bridges_left_by_exited_applications(
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append(command),
+        lambda command, **kwargs: (
+            calls.append(command) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     result = CliRunner().invoke(cli, ["sessions", "list", "--json"])
@@ -286,7 +292,7 @@ def test_sessions_list_reaps_bridges_left_by_exited_applications(
     assert result.exit_code == 0, result.output
     assert [command[3] for command in calls] == ["dead"]
     assert (
-        "Removing route for demo, which stopped outside localghost…"
+        "Removed route for demo, which stopped outside localghost."
         in result.stderr
     )
     assert "Its log is kept: localghost sessions logs demo" in result.stderr
@@ -304,14 +310,16 @@ def test_reap_names_every_project_once_when_there_are_several(
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append(command),
+        lambda command, **kwargs: (
+            calls.append(command) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     assert session_store.reap() == 3
 
     assert sorted(command[3] for command in calls) == ["a", "b", "c"]
     err = capsys.readouterr().err
-    assert "Removing routes for demo and shop, which stopped outside" in err
+    assert "Removed routes for demo and shop, which stopped outside" in err
     assert "Their logs are kept" in err
 
 
@@ -366,7 +374,9 @@ def test_stop_takes_a_compose_project_down(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append(command),
+        lambda command, **kwargs: (
+            calls.append(command) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     stop(session)

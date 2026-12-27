@@ -31,6 +31,7 @@ from . import (
     guide,
     health,
     picker,
+    processes,
     registry,
     scope,
     statusbar,
@@ -48,6 +49,7 @@ from .compose import (
     TAILNET_LABEL,
     hostname_on_tailnet,
     resolve_compose,
+    routed_services,
     routing_problem,
     services_on_tailnet,
 )
@@ -277,12 +279,19 @@ def _started_at(project: dict[str, object]) -> float:
 
 def _proxy_status(as_json: bool = False) -> None:
     """Report only observable hub state; never reconcile the hub."""
-    running = proxy_is_running()
+    unknown: click.ClickException | None = None
+    try:
+        running = proxy_is_running()
+    except click.ClickException as exc:
+        # What is remembered can still be told, and matters most after a
+        # restart, when Docker may not be up yet.
+        unknown, running = exc, False
+    hub_state = "unknown" if unknown else "running" if running else "stopped"
     remembered = _projects()
     _add_health(remembered, hub_running=running)
     if as_json:
         payload: dict[str, object] = {
-            "hub": "running" if running else "stopped",
+            "hub": hub_state,
             "https": "enabled" if _https_configured() else "http-only",
             "routes": [],
             # The same project objects `sessions list --json` prints.
@@ -297,22 +306,24 @@ def _proxy_status(as_json: bool = False) -> None:
             except click.ClickException as exc:
                 payload["routes_error"] = exc.message
         click.echo(json.dumps(payload, indent=2))
+        if unknown:
+            raise unknown
         return
     https_state = "enabled" if _https_configured() else "HTTP only"
     details(
         [
-            ("Hub", "running" if running else "stopped"),
+            ("Hub", hub_state),
             ("HTTPS configuration", https_state),
         ],
     )
     idle = not running
+    live = [project for project in remembered if project["state"] == "running"]
     if running:
         try:
             doing = {
-                str(project["hostname"]): _doing(project)
-                for project in remembered
-                if project["state"] == "running"
+                str(project["hostname"]): _doing(project) for project in live
             }
+            active = active_routes()
             listed = [
                 (
                     route.hostname,
@@ -320,7 +331,7 @@ def _proxy_status(as_json: bool = False) -> None:
                     if doing.get(route.hostname)
                     else route.location,
                 )
-                for route in active_routes()
+                for route in active
             ]
         except click.ClickException as exc:
             warning("Route listing unavailable", [exc.message])
@@ -328,13 +339,28 @@ def _proxy_status(as_json: bool = False) -> None:
             click.echo()
             routes(listed)
             idle = not listed
-    live = [project for project in remembered if project["state"] == "running"]
+            unrouted = [p for p in live if not _is_routed(p, active)]
+            if unrouted:
+                # The hub drops a route whose application doesn't answer, which
+                # is just when somebody wants to know about it.
+                click.echo()
+                details(
+                    [
+                        (
+                            str(p["hostname"]),
+                            f"{_project_where(p)}  ({_doing(p) or _project_state(p)})",
+                        )
+                        for p in unrouted
+                    ],
+                    title="Running without a route",
+                    label_style="default",
+                )
     if live and not running:
         # A detached app outlives a stopped hub, which is no longer routing it.
         click.echo()
         details(
             [(str(p["hostname"]), _project_where(p)) for p in live],
-            title="Running without the hub",
+            title="Running" if unknown else "Running without the hub",
             label_style="default",
         )
         action("Start the hub", f"{COMMAND} hub up")
@@ -375,6 +401,17 @@ def _proxy_status(as_json: bool = False) -> None:
         # A stopped hub, or one serving nothing, has one obvious next step.
         action("Start an application", f"{COMMAND} run", " in its directory.")
     action("Check HTTPS trust", f"{COMMAND} trust")
+    if unknown:
+        raise unknown
+
+
+def _is_routed(project: dict[str, object], active: list[Route]) -> bool:
+    return any(
+        route.hostname == project["hostname"]
+        # A Compose project may route only names of its own choosing.
+        or route.location.startswith(f"{project['name']} / ")
+        for route in active
+    )
 
 
 @cli.group(invoke_without_command=True)
@@ -519,10 +556,10 @@ def _entry_for_directory(
 
 
 def _restart_target(
-    target: str, entries: list[registry.RegistryEntry]
+    target: str, entries: list[registry.RegistryEntry], *, by_id: bool = True
 ) -> registry.RegistryEntry:
     """Resolve a session ID, then a project name, to what `run` needs."""
-    session = find_session(target)
+    session = find_session(target, by_id=by_id)
     name = session.name if session else target
     entry = next((entry for entry in entries if entry.name == name), None)
     if entry is not None:
@@ -594,7 +631,11 @@ def _restart_forward(
     if overrides["dry_run"]:
         info(f"Would forward {entry.name}.localhost to port {port}.")
         return
-    running = live_session(entry.name)
+    running = _forward_name_holder(entry.name)
+    if running is not None and session_records.is_starting(running):
+        raise click.ClickException(
+            f"{entry.name} is still starting; try again in a few seconds"
+        )
     if running is not None:
         if not running.detached:
             where = _terminal_of(running)
@@ -664,7 +705,10 @@ def _restart_entry(
     _check_restartable(entry, str(overrides["name"] or entry.name))
     directory = Path(entry.directory)
     running = live_session(entry.name)
-    if keep_running and running is not None and running.mode == "compose":
+    if keep_running and running is not None:
+        if session_records.state(running) != session_records.PARTLY:
+            info(f"{entry.name} is already running.")
+            return
         # `run` starts what is missing of it.
         running = None
     if not foreground and not overrides["detach"]:
@@ -762,9 +806,15 @@ def _restart_entry(
 )
 # How `sessions restore` starts what is missing of a partly running project.
 @click.option("keep_running", "--keep-running", is_flag=True, hidden=True)
+# How restarting several starts each: one's name may be another's session ID.
+@click.option("by_name", "--by-name", is_flag=True, hidden=True)
 @click.pass_context
 def restart(
-    ctx: click.Context, names: tuple[str, ...], foreground: bool, **overrides: object
+    ctx: click.Context,
+    names: tuple[str, ...],
+    foreground: bool,
+    by_name: bool,
+    **overrides: object,
 ) -> None:
     """Restart a project, or start a stopped one.
 
@@ -782,7 +832,7 @@ def restart(
         _restart_several(ctx, names, entries, foreground=foreground, **overrides)
         return
     if names:
-        entry = _restart_target(names[0], entries)
+        entry = _restart_target(names[0], entries, by_id=not by_name)
     else:
         entry = _entry_for_directory(entries, Path.cwd()) or _choose_entry(entries)
         if entry is None:
@@ -841,7 +891,10 @@ def _bring_up(names: list[str], *, keep_running: bool = False) -> None:
     before = {item.name: item for item in session_records.restorable()}
     for name in names:
         info(f"Starting {name}…", err=True)
-        command = [sys.executable, "-I", "-m", "localghost", "restart", "--detach"]
+        command = [
+            sys.executable, "-I", "-m", "localghost",
+            "restart", "--detach", "--by-name",
+        ]  # fmt: skip
         if keep_running:
             command.append("--keep-running")
         result = subprocess.run(
@@ -855,10 +908,6 @@ def _bring_up(names: list[str], *, keep_running: bool = False) -> None:
         )
         if result.returncode:
             problems[name] = _last_error(result.stdout)
-            lost = before.get(name)
-            if lost and not any(item.name == name for item in sessions()):
-                # Still one to bring back, once what stopped it is put right.
-                session_records.save(lost)
     started = [name for name in names if name not in problems]
     answered = _wait_for(started)
     records = {name: live_session(name) for name in started}
@@ -867,6 +916,14 @@ def _bring_up(names: list[str], *, keep_running: bool = False) -> None:
             problems[name] = (
                 f"stopped soon after it started; see: {COMMAND} sessions logs {name}"
             )
+        elif session_records.state(records[name]) == session_records.PARTLY:
+            problems[name] = (
+                f"only partly running; see: {COMMAND} sessions logs {name}"
+            )
+    for name in problems:
+        if name in before:
+            # Still one to bring back, once what stopped it is put right.
+            session_records.keep_restorable(before[name])
     width = max(len(name) for name in names)
     for name in names:
         if name in problems:
@@ -953,10 +1010,13 @@ def _projects() -> list[dict[str, object]]:
     """
     reap_sessions()
     records = sessions()
+    lost = {item.name for item in session_records.restorable()}
     projects = [entry.as_dict() for entry in registry.entries()]
     remembered = {project["name"] for project in projects}
     for session in records:
-        if session.name not in remembered and session_alive(session):
+        if session.name not in remembered and (
+            session.name in lost or session_alive(session)
+        ):
             remembered.add(session.name)
             projects.append(
                 {
@@ -968,12 +1028,11 @@ def _projects() -> list[dict[str, object]]:
                     "detached": session.detached,
                 }
             )
-    lost = {item.name for item in session_records.restorable()}
     for project in projects:
         project["restorable"] = project["name"] in lost
         named = [item for item in records if item.name == project["name"]]
         running = next((item for item in named if session_alive(item)), None)
-        latest = running or (find_session(str(project["name"])) if named else None)
+        latest = running or find_session(str(project["name"]), by_id=False)
         project["state"] = "running" if running else "stopped"
         project["directory_exists"] = (
             project["directory"] is not None
@@ -1011,7 +1070,8 @@ def _add_health(projects: list[dict[str, object]], *, hub_running: bool) -> None
         hostname = str(project["hostname"])
         session = project["session"]
         if isinstance(session, dict) and session["mode"] == "compose":
-            if session_records.compose_state(name) == session_records.PARTLY:
+            routed = session["routed"]
+            if session_records.compose_state(name, routed) == session_records.PARTLY:
                 project["health"] = session_records.PARTLY
                 continue
             if listed is None:
@@ -2526,7 +2586,8 @@ def _run(
         # Same guard as the host branch below: a second run of a stack that
         # is already running would add a second session record to the same
         # containers, and stopping either would take the whole stack down.
-        partial = _partly_running(project, resolved.root)
+        routed = routed_services(model)
+        partial = _partly_running(project, resolved.root, routed)
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
         if partial is not None:
@@ -2537,9 +2598,6 @@ def _run(
             return
         reap_sessions(project)
         clean_sessions(project)
-        if partial is not None:
-            # Recorded again below; two records would each stop the stack.
-            discard_session(partial)
         _record_registry(resolved, detached=detach, flags=flags)
         _run_compose(
             resolved.root,
@@ -2547,6 +2605,8 @@ def _run(
             detach,
             status_bar=not no_status_bar,
             shared=shared,
+            routed=routed,
+            partial=partial,
         )
         return
     plan = resolved.plan
@@ -2626,11 +2686,9 @@ def _run(
         raise click.exceptions.Exit(status)
 
 
-# How long a forward's leader has to come up, and how long a record it has not
-# yet claimed holds its name against a second `forward`.
+# How long a forward's leader has to come up.
 _LEADER_WAIT = 5.0
 _LEADER_POLL = 0.05
-_STARTING_GRACE = 5.0
 
 
 @cli.command()
@@ -2761,15 +2819,11 @@ def _forward_name_holder(name: str) -> Session | None:
     running = live_session(name)
     if running is not None:
         return running
-    now = time.time()
     return next(
         (
             item
             for item in sessions()
-            if item.name == name
-            and item.mode == "forward"
-            and item.pid is None
-            and now - session_records.recorded_at(item) < _STARTING_GRACE
+            if item.name == name and session_records.is_starting(item)
         ),
         None,
     )
@@ -2824,9 +2878,10 @@ def _start_forward(name: str, port: int, *, detach: bool) -> Session:
         # Only the pid: the leader may already be writing its route.
         record = session_records.update(session.id, pid=child.pid)
         if record is None:
-            # Removed meanwhile (`sessions clean` takes a pid-less record for
-            # dead): put it back, so `sessions stop` can still find the leader.
+            # Removed meanwhile, as `sessions stop` would: put it back, so the
+            # leader can still be found if it carries on.
             session.pid = child.pid
+            session.identity = processes.identity(child.pid)
             session_records.save(session)
             return session
     except BaseException:
@@ -2933,17 +2988,25 @@ def _already_serving(
     return True
 
 
-def _partly_running(project: str, directory: Path) -> Session | None:
-    """The background session of a Compose project with some of it down."""
+def _partly_running(
+    project: str, directory: Path, routed: tuple[str, ...]
+) -> Session | None:
+    """The background session of a Compose project with some of it down.
+
+    `routed` is what its Compose file routes to now, which may have changed
+    since the session was recorded.
+    """
     session = live_session(project)
     if (
         session is not None
         and session.mode == "compose"
         and session.detached
         and Path(session.cwd).resolve() == directory.resolve()
-        and session_records.state(session) == session_records.PARTLY
     ):
-        return session
+        if tuple(session.routed) != routed:
+            session_records.update(session.id, routed=routed)
+        if session_records.compose_state(project, routed) == session_records.PARTLY:
+            return session
     return None
 
 
@@ -3215,10 +3278,15 @@ def _run_compose(
     *,
     status_bar: bool = True,
     shared: bool = True,
+    routed: tuple[str, ...] = (),
+    partial: Session | None = None,
 ) -> None:
+    """`partial` is the session of what already runs of it, which stays up."""
     title()
     public_origin = _proxy_origin(project)
     command = ["docker", "compose", "--project-name", project, "up"]
+    if partial is not None:
+        command.append("--no-recreate")
     if detach:
         command.append("--detach")
     detachable = not detach and detach_key_available()
@@ -3236,6 +3304,7 @@ def _run_compose(
             pid=os.getpid(),
             project=project,
             detached=False,
+            routed=routed,
         )
     )
     with statusbar.pinned(
@@ -3270,12 +3339,17 @@ def _run_compose(
         finally:
             if foreground is not None:
                 discard_session(foreground)
+            if partial is not None and not detach and not session_alive(partial):
+                # Stopped along with the rest of it.
+                discard_session(partial)
         if status is None:
             # Done here, not after the bar: if the terminal is what went away,
             # releasing the bar can fail, and this must already have happened.
             with suppress(OSError):
                 bar.status("detaching")
-            problem = _settle_detached_compose(cwd, project, command)
+            problem = _settle_detached_compose(cwd, project, command, routed)
+            if partial is not None:
+                discard_session(partial)
     if status is None:
         _report_detached(project, problem=problem)
         return
@@ -3283,11 +3357,16 @@ def _run_compose(
         _report_application_exit(project, status)
         raise click.exceptions.Exit(status)
     if detach:
-        _record_detached_compose(cwd, project)
+        _record_detached_compose(cwd, project, routed)
+        if partial is not None:
+            # Two records would each stop the stack.
+            discard_session(partial)
         success(f"Started detached Compose session for {project}.")
 
 
-def _record_detached_compose(cwd: Path, project: str) -> None:
+def _record_detached_compose(
+    cwd: Path, project: str, routed: tuple[str, ...]
+) -> None:
     create_session(
         mode="compose",
         name=project,
@@ -3297,18 +3376,19 @@ def _record_detached_compose(cwd: Path, project: str) -> None:
         log=_session_log_path(project),
         pid=None,
         project=project,
+        routed=routed,
     )
 
 
 def _settle_detached_compose(
-    cwd: Path, project: str, command: list[str]
+    cwd: Path, project: str, command: list[str], routed: tuple[str, ...]
 ) -> str | None:
     """Hand a stack whose client has gone over to the background.
 
     `up --detach` finishes whatever the client was interrupted in the middle
     of. The record comes first so the stack stays manageable if that fails.
     """
-    _record_detached_compose(cwd, project)
+    _record_detached_compose(cwd, project, routed)
     registry.update(project, detached=True)
     settled = subprocess.run(
         [*command, "--detach"], cwd=cwd, check=False, capture_output=True, text=True

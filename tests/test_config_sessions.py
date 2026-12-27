@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import click
 import pytest
@@ -276,7 +277,9 @@ def test_detached_bridge_cleanup_reuses_stored_compose_yaml(tmp_path, monkeypatc
     monkeypatch.setattr(
         session_store.subprocess,
         "run",
-        lambda command, **kwargs: calls.append((command, kwargs)),
+        lambda command, **kwargs: (
+            calls.append((command, kwargs)) or CompletedProcess(command, 0, "", "")
+        ),
     )
 
     session_store.stop(session)

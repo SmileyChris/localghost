@@ -39,7 +39,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://NAME.localhost
    devices can open the app too. Tell the user. Ask before running `trust` or
    `tailscale` commands that change something.
 
-"Starting hub" and "Removing route for ..." are routine and disturb nothing.
+"Starting hub" and "Removed route for ..." are routine and disturb nothing.
 
 ## Topics
 

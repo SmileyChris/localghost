@@ -70,14 +70,17 @@ def record(
 ) -> None:
     """Remember that `name.localhost` routes to a project in `directory`.
 
-    `detached` and `isolated` are how it was started; `None` (a save, not a
-    run) keeps what was last recorded. `flags` are always replaced: a save
-    leaves none, as the config it wrote now holds them. Best-effort: a run
-    must never fail because its ghost could not be written.
+    `detached` and `isolated` are how it was started; `detached=None` (a save,
+    not a run) keeps those as last recorded, and when it was last started.
+    `flags` are always replaced: a save leaves none, as the config it wrote now
+    holds them. Best-effort: a run must never fail because its ghost could not
+    be written.
     """
     previous = next((item for item in entries() if item.name == name), None)
+    started = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
     if detached is None:
         detached = previous.detached if previous else False
+        started = previous.last_started if previous else started
     if isolated is None:
         isolated = previous.isolated if previous else False
     entry = RegistryEntry(
@@ -86,9 +89,7 @@ def record(
         # `run -C app` gives a path that means nothing from another directory.
         directory=str(directory.resolve()),
         type=run_type,
-        last_started=datetime.now(UTC)
-        .astimezone()
-        .isoformat(timespec="seconds"),
+        last_started=started,
         detached=detached,
         isolated=isolated,
         flags=flags or RunFlags(),

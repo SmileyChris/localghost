@@ -15,7 +15,7 @@ import signal
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields
@@ -67,6 +67,9 @@ class Session:
     # first noticed it was down. Together they say what a reboot took with it.
     boot: str = ""
     noticed: str = ""
+    # The services of a Compose project that the hub routes to, so that one
+    # whose container has been removed is still known to be missing.
+    routed: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return self.__dict__.copy()
@@ -86,35 +89,48 @@ def _lock_path(session_id: str) -> Path:
 
 def save(session: Session) -> None:
     """Write a whole record; changes to an existing one go through `update`."""
+    _write(session.id, session.as_dict())
+
+
+def _write(session_id: str, payload: dict[str, object]) -> None:
     state_dir().mkdir(parents=True, exist_ok=True)
     # A name of its own per writer, so two writers never share a temp file.
-    temporary = state_dir() / f"{session.id}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    temporary = state_dir() / f"{session_id}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     try:
-        temporary.write_text(
-            json.dumps(session.as_dict(), indent=2) + "\n", encoding="utf-8"
-        )
-        temporary.replace(_path(session.id))
+        temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(_path(session_id))
     finally:
         temporary.unlink(missing_ok=True)
 
 
 @contextmanager
 def _locked(session_id: str) -> Iterator[None]:
+    """Hold a record against every other writer, and against its removal."""
     state_dir().mkdir(parents=True, exist_ok=True)
-    with _lock_path(session_id).open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
+    path = _lock_path(session_id)
+    while True:
+        with path.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                current = path.stat().st_ino == os.fstat(handle.fileno()).st_ino
+            except FileNotFoundError:
+                current = False
+            if not current:
+                # Removed along with its record while this waited for it.
+                continue
             yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            return
 
 
 _FIELDS = frozenset(item.name for item in fields(Session)) - {"id"}
 
 
 def _load(path: Path) -> Session:
+    return _session(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _session(payload: dict[str, object]) -> Session:
     # A later version may have added fields; the rest of its record still holds.
-    payload = json.loads(path.read_text(encoding="utf-8"))
     return Session(**{key: payload[key] for key in payload if key in _KNOWN})
 
 
@@ -126,7 +142,8 @@ def update(session_id: str, **changes: object) -> Session | None:
 
     The CLI and a forward's leader both change the same record: one its pid,
     the other its route. Each re-reads under the record's lock and writes
-    back only its own fields, so neither loses the other's.
+    back only its own fields, so neither loses the other's, nor those of a
+    later version.
     """
     if changes.get("pid"):
         changes.setdefault("identity", processes.identity(int(str(changes["pid"]))))
@@ -134,12 +151,14 @@ def update(session_id: str, **changes: object) -> Session | None:
     if unknown:
         raise TypeError(f"not session fields: {', '.join(sorted(unknown))}")
     with _locked(session_id):
-        session = read(session_id)
-        if session is None:
+        try:
+            payload = json.loads(_path(session_id).read_text(encoding="utf-8"))
+            session = _session({**payload, **changes})
+        except (OSError, ValueError, TypeError):
+            if not _path(session_id).exists():
+                _lock_path(session_id).unlink(missing_ok=True)
             return None
-        for key, value in changes.items():
-            setattr(session, key, value)
-        save(session)
+        _write(session_id, {**payload, **changes})
         return session
 
 
@@ -174,6 +193,7 @@ def create(
     isolated: bool = False,
     socket: str = "",
     route: str = "",
+    routed: tuple[str, ...] = (),
 ) -> Session:
     session = Session(
         uuid.uuid4().hex[:8],
@@ -193,6 +213,7 @@ def create(
         route,
         processes.identity(pid) if pid else "",
         processes.boot_id(),
+        routed=routed,
     )
     save(session)
     return session
@@ -228,17 +249,47 @@ def alive(session: Session) -> bool:
     except OSError:
         return False
     if not session.identity:
-        # An older record. Its number can't have lasted from before this boot.
-        return recorded_at(session) >= processes.boot_time()
+        # An older record. Its number can't have lasted from before this boot,
+        # and its process was there before the record was.
+        written = recorded_at(session)
+        return written >= processes.boot_time() and not processes.started_after(
+            session.pid, written
+        )
     found = processes.identity(session.pid)
     return not found or found == session.identity
 
 
-def compose_state(project: str) -> str | None:
+def _signallable(session: Session) -> bool:
+    """Whether the recorded process is certainly still the application.
+
+    `alive` gives one that can't be identified the benefit of the doubt. That
+    is no reason to kill it.
+    """
+    return alive(session) and (
+        not session.identity
+        or processes.identity(session.pid or 0) == session.identity
+    )
+
+
+# How long a record waits for its forward's leader to claim it.
+STARTING_GRACE = 5.0
+
+
+def is_starting(session: Session) -> bool:
+    """A forward recorded a moment ago, whose leader has yet to claim it."""
+    return (
+        session.mode == "forward"
+        and session.pid is None
+        and time.time() - recorded_at(session) < STARTING_GRACE
+    )
+
+
+def compose_state(project: str, routed: Iterable[str] = ()) -> str | None:
     """ "running", "partly running" or "stopped"; None if Docker can't say.
 
     Partly: something is up, but not everything the hub routes to. A restart
     policy on only some services leaves a project that way after a reboot.
+    `routed` names services that ought to be among them, container or not.
     """
     try:
         result = subprocess.run(
@@ -247,7 +298,8 @@ def compose_state(project: str) -> str | None:
                 "--filter", f"label=com.docker.compose.project={project}",
                 "--format",
                 '{{.State}}\t{{.Label "traefik.enable"}}'
-                '\t{{.Label "com.docker.compose.oneoff"}}',
+                '\t{{.Label "com.docker.compose.oneoff"}}'
+                '\t{{.Label "com.docker.compose.service"}}',
             ],
             check=False,
             capture_output=True,
@@ -258,13 +310,14 @@ def compose_state(project: str) -> str | None:
     if result.returncode:
         return None
     rows = [line.split("\t") for line in result.stdout.splitlines()]
-    rows = [row for row in rows if len(row) == 3 and row[2] != "True"]
-    if not any(state == "running" for state, _, _ in rows):
+    rows = [row for row in rows if len(row) == 4 and row[2] != "True"]
+    up = {service for state, _, _, service in rows if state == "running"}
+    if not up:
         return "stopped"
-    routed = [state for state, enabled, _ in rows if enabled == "true"]
-    if all(state == "running" for state in routed):
-        return "running"
-    return PARTLY
+    down = any(
+        state != "running" and enabled == "true" for state, enabled, _, _ in rows
+    )
+    return PARTLY if down or not up.issuperset(routed) else "running"
 
 
 def on_tailnet(session: Session) -> bool:
@@ -288,7 +341,7 @@ def on_tailnet(session: Session) -> bool:
 def state(session: Session) -> str | None:
     """`compose_state` for any session."""
     if session.mode == "compose" and session.project and session.detached:
-        return compose_state(session.project)
+        return compose_state(session.project, session.routed)
     return "running" if alive(session) else "stopped"
 
 
@@ -307,6 +360,8 @@ def restorable() -> list[Session]:
         and item.detached
         and item.boot not in ("", boot)
         and item.noticed in ("", boot)
+        # A forward that never got as far as running.
+        and (item.mode != "forward" or item.pid)
     }
     if not found:
         return []
@@ -316,6 +371,19 @@ def restorable() -> list[Session]:
     return [found[name] for name in sorted(found) if name not in running]
 
 
+def keep_restorable(lost: Session) -> None:
+    """Leave `lost` to be brought back later, after an attempt that failed.
+
+    The attempt may have replaced its record with one of its own, which is
+    then the one whose log says what went wrong.
+    """
+    latest = find(lost.name, by_id=False)
+    if latest is None:
+        save(lost)
+    elif state(latest) != "running":
+        update(latest.id, boot=lost.boot, noticed=processes.boot_id())
+
+
 def live(name: str) -> Session | None:
     """The running session serving `name`; a hostname is only served once."""
     return next(
@@ -323,13 +391,15 @@ def live(name: str) -> Session | None:
     )
 
 
-def find(target: str) -> Session | None:
+def find(target: str, *, by_id: bool = True) -> Session | None:
     """Resolve an exact session ID, else a project name.
 
-    A name resolves to its running session, else its most recent record.
+    A name resolves to its running session, else its most recent record. One
+    project's name can be another's session ID, so a caller that already has a
+    name says so with `by_id=False`.
     """
     records = sessions()
-    exact = next((item for item in records if item.id == target), None)
+    exact = next((item for item in records if by_id and item.id == target), None)
     if exact is not None:
         return exact
     named = [item for item in records if item.name == target]
@@ -389,9 +459,9 @@ def _remove(session: Session) -> None:
 
 
 def discard_by_id(session_id: str) -> None:
-    _path(session_id).unlink(missing_ok=True)
-    # Best-effort: a writer still holding it finds the record gone and stops.
-    with suppress(OSError):
+    # Under its lock, or a writer that had just read the record would put it back.
+    with _locked(session_id):
+        _path(session_id).unlink(missing_ok=True)
         _lock_path(session_id).unlink(missing_ok=True)
 
 
@@ -412,6 +482,11 @@ def socket_path_for(name: str) -> str:
 
 
 def stop(session: Session) -> None:
+    if session.mode != "compose" and alive(session) and not _signallable(session):
+        raise click.ClickException(
+            f"can't tell whether process {session.pid} is still {session.name}, "
+            "so it was left alone"
+        )
     if session.mode == "host" and session.pid and alive(session):
         # A `run --detach` record holds the application's process group. Any
         # other holds the process that owns the application, which tears it
@@ -423,7 +498,7 @@ def stop(session: Session) -> None:
         deadline = time.monotonic() + _STOP_GRACE_SECONDS
         while alive(session) and time.monotonic() < deadline:
             time.sleep(0.05)
-        if alive(session):
+        if _signallable(session):
             with suppress(ProcessLookupError, PermissionError):
                 kill(session.pid, signal.SIGKILL)
         if alive(session):
@@ -442,7 +517,7 @@ def stop(session: Session) -> None:
         deadline = time.monotonic() + _STOP_GRACE_SECONDS
         while alive(session) and time.monotonic() < deadline:
             time.sleep(0.05)
-        if alive(session):
+        if _signallable(session):
             with suppress(ProcessLookupError, PermissionError):
                 os.kill(session.pid, signal.SIGKILL)
         if alive(session):
@@ -454,26 +529,54 @@ def stop(session: Session) -> None:
         # only one that could not still needs its bridge brought down here.
         session = read(session.id) or session
     elif session.mode == "compose" and session.project:
-        subprocess.run(
-            ["docker", "compose", "--project-name", session.project, "down"],
-            cwd=session.cwd,
-            check=False,
-        )
-    if session.bridge_project:
-        _stop_bridge(session)
+        # Its containers carry all `down` needs, should its folder have gone.
+        folder = session.cwd if Path(session.cwd or "").is_dir() else "/"
+        try:
+            down = subprocess.run(
+                ["docker", "compose", "--project-name", session.project, "down"],
+                cwd=folder,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise click.ClickException("docker is required") from exc
+        if down.returncode:
+            # Without its record nothing could stop what is still running.
+            raise click.ClickException(
+                f"Docker could not stop {session.name}, so its session is kept"
+            )
     if session.mode == "forward":
         # The leader normally does this itself; a crashed or killed one cannot.
         registry.set_forward_state(session.name, "stopped")
-    _remove(session)
+    problem = _stop_bridge(session) if session.bridge_project else None
+    if problem is None:
+        _remove(session)
+        return
+    if session.socket:
+        Path(session.socket).unlink(missing_ok=True)
+    # Kept, so that the next command can try the bridge again.
+    update(
+        session.id,
+        pid=None,
+        socket="",
+        detached=True,
+        noticed=processes.boot_id(),
+    )
+    warning(
+        "Route not removed",
+        [f"{session.name} has stopped, but Docker kept its bridge: {problem}"],
+    )
 
 
 def clean(name: str | None = None) -> int:
     """Remove stopped records, every name's or just `name`'s."""
     removed = 0
     for session in sessions():
-        if (name is None or session.name == name) and not alive(session):
-            if session.bridge_project:
-                _stop_bridge(session)
+        if name is not None and session.name != name:
+            continue
+        # Not one Docker can't say is stopped, nor one that is only starting.
+        if state(session) != "stopped" or is_starting(session):
+            continue
+        if _stop_bridge(session) is None:
             _remove(session)
             removed += 1
     return removed
@@ -495,9 +598,23 @@ def reap(starting: str | None = None) -> int:
     # running and the idle bridge stays until then. A bridge made before the
     # healthcheck existed also keeps its route up, answering 502.
     # Supervising the detached process would close that if it matters.
-    dead = [item for item in sessions() if not alive(item)]
+    records = sessions()
+    dead = [item for item in records if not alive(item) and not is_starting(item)]
     _mark_dead_forwards_stopped(dead)
-    stale = [item for item in dead if item.bridge_project]
+    # A name's bridge is one Compose project, whichever run of it that serves.
+    needed = {item.bridge_project for item in records if item not in dead}
+    stale = [
+        item
+        for item in dead
+        if item.bridge_project and item.bridge_project not in needed
+    ]
+    # Each bridge is its own Compose project, so they come down together.
+    with ThreadPoolExecutor() as pool:
+        problems = list(pool.map(_stop_bridge, stale))
+    # One Docker would not remove keeps its details, for the next try.
+    stale = [
+        item for item, problem in zip(stale, problems, strict=True) if problem is None
+    ]
     if not stale:
         return 0
     # `sessions stop` and `restart` remove their own bridges, so whatever is
@@ -509,12 +626,9 @@ def reap(starting: str | None = None) -> int:
         routes = "route" if len(names) == 1 else "routes"
         listed = _listed(names, most=len(names))
         info(
-            f"Removing {routes} for {listed}, which stopped outside localghost…",
+            f"Removed {routes} for {listed}, which stopped outside localghost.",
             err=True,
         )
-    # Each bridge is its own Compose project, so they come down together.
-    with ThreadPoolExecutor() as pool:
-        list(pool.map(_stop_bridge, stale))
     for session in stale:
         update(session.id, bridge_project=None, bridge_yaml="")
         if session.mode == "forward":
@@ -590,7 +704,10 @@ def _mark_dead_forwards_stopped(dead: list[Session]) -> None:
             registry.set_forward_state(entry.name, "stopped")
 
 
-def _stop_bridge(session: Session) -> None:
+def _stop_bridge(session: Session) -> str | None:
+    """Take a session's bridge down, if it has one; what went wrong, if it did."""
+    if not session.bridge_project:
+        return None
     command = [
         "docker",
         "compose",
@@ -601,10 +718,16 @@ def _stop_bridge(session: Session) -> None:
         "down",
         "--remove-orphans",
     ]
-    subprocess.run(
-        command,
-        input=session.bridge_yaml,
-        text=True,
-        check=False,
-        capture_output=True,
-    )
+    try:
+        result = subprocess.run(
+            command,
+            input=session.bridge_yaml,
+            text=True,
+            check=False,
+            capture_output=True,
+        )
+    except OSError as exc:
+        return str(exc)
+    if result.returncode == 0:
+        return None
+    return (result.stderr or "").strip() or f"docker exited with {result.returncode}"

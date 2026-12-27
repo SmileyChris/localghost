@@ -47,6 +47,16 @@ uses [Semantic Versioning](https://semver.org/).
 - `sessions` no longer mistakes another program for an application whose process
   ID it was given, which is most likely after a restart. `sessions stop` could
   then have stopped that program.
+- On a tailnet shared over plain HTTP, applications get the `Tailscale-User-*`
+  headers on every request. Most requests arrived without them, because the hub
+  forgot the gateway's address right after looking it up.
+- `sessions stop` keeps the session of a Compose project that Docker failed to
+  stop, and a bridge Docker failed to remove is tried again. Both were dropped
+  as if they had gone, for instance while Docker was down.
+- `status` lists a running application whose route the hub has dropped, and still
+  shows remembered projects when Docker can't be reached. It then says `unknown`
+  for the hub, and exits with status 1 as before.
+- `save` no longer changes when a project is said to have last started.
 - A detached application that listens on the wrong port is explained in its log
   after ten seconds, where there was only a ghost page and an empty log. This
   needs a native Linux Docker daemon.

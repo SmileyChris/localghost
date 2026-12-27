@@ -349,6 +349,9 @@ def main(
     requested = False
     try:
         session = _load(session_id, clock, sleep)
+        # Claimed here too, before anything is routed: until the record has a
+        # process, it is taken for one that is gone.
+        session = session and sessions.update(session_id, pid=os.getpid())
         if session is None:
             _say(f"localghost: no session record {session_id}")
             return 1
