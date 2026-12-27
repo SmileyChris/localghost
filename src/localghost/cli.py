@@ -697,7 +697,7 @@ def _check_compose_restart(
             resolved, bool(overrides["detach"]), quiet=True
         )
         if resolved.tailnet is False:
-            _check_none_left_shared(project, model, partial=False)
+            _check_none_left_shared(project, resolved.root, model, partial=False)
 
 
 _RESOLVED_BY = ("name", "selected_type", "root", "port", "config")
@@ -2603,7 +2603,9 @@ def _run(
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
         if partial is not None:
-            _check_none_left_shared(project, model, partial=True)
+            _check_none_left_shared(
+                project, resolved.root, model, partial=True
+            )
             info(f"{project} is only partly running; starting the rest of it.")
         elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
@@ -2611,7 +2613,7 @@ def _run(
             return
         elif resolved.tailnet is False:
             # Not before: another checkout may be running under this name.
-            _check_none_left_shared(project, model, partial=False)
+            _check_none_left_shared(project, resolved.root, model, partial=False)
         with _claimed(project, partial=partial) if detach else nullcontext():
             reap_sessions(project)
             clean_sessions(project)
@@ -3308,14 +3310,15 @@ def _check_kept_off_tailnet(model: dict[str, object]) -> None:
 
 
 def _check_none_left_shared(
-    project: str, model: dict[str, object], *, partial: bool
+    project: str, folder: Path, model: dict[str, object], *, partial: bool
 ) -> None:
     """Refuse to start around containers that would stay on the tailnet.
 
     A container keeps the labels it was made with. `up` replaces one that has
     changed, except when completing a `partial` project, which leaves every one
     as it is; and it never touches one whose service has left the Compose file,
-    or that `docker compose run` made.
+    or that `docker compose run` made. Such a one is only `folder`'s to remove if
+    it was made there: another checkout can use the same project name.
     """
     services = model.get("services") or {}
     wanted = services_on_tailnet(model)
@@ -3324,6 +3327,7 @@ def _check_none_left_shared(
         item.name
         for item in left
         if item.up
+        and (not item.folder or Path(item.folder).resolve() == folder.resolve())
         and (
             item.service not in services
             or item.one_off

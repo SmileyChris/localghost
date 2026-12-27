@@ -264,20 +264,27 @@ def test_run_says_when_the_running_copy_is_still_shared(diary) -> None:
 
 
 @pytest.mark.parametrize(
-    ("labels", "expected"),
+    ("containers", "expected"),
     [
-        ('a-1\trunning\ta\tFalse\t""\n', True),
-        ('a-1\trunning\ta\tFalse\t"false"\n', False),
-        ('a-1\texited\ta\tFalse\t""\n', False),
-        (
-            'a-1\trunning\ta\tFalse\t"false"\nb-1\trunning\tb\tFalse\t""\n',
-            True,
-        ),
+        ([("running", {})], True),
+        ([("running", {"io.localghost.tailnet": "false"})], False),
+        ([("exited", {})], False),
+        ([("running", {"io.localghost.tailnet": "false"}), ("running", {})], True),
     ],
 )
-def test_a_running_projects_own_labels_decide(monkeypatch, labels, expected) -> None:
+def test_a_running_projects_own_labels_decide(
+    monkeypatch, containers, expected
+) -> None:
+    details = [
+        {"Name": "/a", "State": {"Status": state}, "Config": {"Labels": labels}}
+        for state, labels in containers
+    ]
     monkeypatch.setattr(
-        sessions.subprocess, "run", lambda c, **k: CompletedProcess(c, 0, labels, "")
+        sessions.subprocess,
+        "run",
+        lambda c, **k: CompletedProcess(
+            c, 0, json.dumps(details) if c[1] == "inspect" else "id", ""
+        ),
     )
     session = create(
         mode="compose", name="diary", port=0, cwd=Path("/x"), command=(), log=None,

@@ -598,7 +598,7 @@ def partial(tmp_path, monkeypatch) -> dict:
     }
 
     def run(command, **options):
-        if "--no-trunc" in command:
+        if command[:4] == ["docker", "ps", "--all", "--quiet"]:
             return CompletedProcess(command, 0, "", "")
         if command[:3] == ["docker", "ps", "--all"]:
             return CompletedProcess(command, 0, "\n".join(found["rows"]), "")
@@ -691,15 +691,36 @@ def test_a_shared_container_of_a_removed_service_is_pointed_out(
 
 
 def test_what_docker_is_restarting_counts_as_up(monkeypatch) -> None:
-    rows = "a\trestarting\tweb\tFalse\t\"\"\nb\texited\tweb\tTrue\t\"\"\n"
-    monkeypatch.setattr(
-        store.subprocess, "run", lambda command, **o: CompletedProcess(command, 0, rows)
+    compose = "com.docker.compose"
+    _inspected(
+        monkeypatch,
+        ("a", "restarting", {f"{compose}.service": "web"}),
+        (
+            "b",
+            "exited",
+            {f"{compose}.oneoff": "True", f"{compose}.project.working_dir": "/shop"},
+        ),
     )
 
     assert store.shared_containers("shop") == [
         store.Shared("a", "web", True),
-        store.Shared("b", "web", False, one_off=True),
+        store.Shared("b", "", False, one_off=True, folder="/shop"),
     ]
+
+
+def test_what_another_checkout_made_is_left_to_it(partial, monkeypatch) -> None:
+    """With no session of localghost's own to say whose the name is."""
+    mine = partial["old"].cwd
+    made = [("/another/shop", 0), (mine, 1)]
+    for folder, status in made:
+        monkeypatch.setattr(
+            store,
+            "shared_containers",
+            lambda _, folder=folder: [
+                store.Shared("shop-old-1", "old", True, folder=folder)
+            ],
+        )
+        assert _restart_shop().exit_code == status
 
 
 @pytest.mark.parametrize("up", [True, False])
@@ -752,7 +773,7 @@ def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
     run = store.subprocess.run
 
     def fail(command, **options):
-        if "--no-trunc" in command:
+        if command[:4] == ["docker", "ps", "--all", "--quiet"]:
             return CompletedProcess(command, 1, "", "timed out")
         return run(command, **options)
 
@@ -766,30 +787,34 @@ def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
+def _inspected(monkeypatch, *containers: tuple[str, str, dict]) -> None:
+    """Have Docker list and inspect these, each a name, a state and its labels."""
+    details = [
+        {"Name": f"/{name}", "State": {"Status": state}, "Config": {"Labels": labels}}
+        for name, state, labels in containers
+    ]
+
+    def run(command, **options):
+        output = json.dumps(details) if command[1] == "inspect" else "id\n"
+        return CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(store.subprocess, "run", run)
+
+
 @pytest.mark.parametrize(
     ("label", "shared"),
     [
-        ('""', True),
-        ('"true"', True),
-        ('"1"', True),
-        (r'"\ttrue"', True),
-        ('"false"', False),
-        (r'"\tfalse"', False),
-        (r'"\x00true"', False),
+        (None, True), ("true", True), (" TRUE", True), ("1", True), ("\vtrue", True),
+        ("", False), ("false", False), ("\tfalse", False), ("no", False),
     ],
-)
+)  # fmt: skip
 def test_a_running_service_is_shared_unless_its_label_says_not(
     monkeypatch, label, shared
 ) -> None:
-    monkeypatch.setattr(
-        store.subprocess,
-        "run",
-        lambda command, **o: CompletedProcess(
-            command, 0, f"shop-web-1\trunning\tweb\tFalse\t{label}\n", ""
-        ),
-    )
+    labels = {} if label is None else {"io.localghost.tailnet": label}
+    _inspected(monkeypatch, ("web-1", "running", labels))
 
-    assert store.shared_containers("shop") == (_shared(("web", True)) if shared else [])
+    assert bool(store.shared_containers("shop")) is shared
 
 
 def test_losing_docker_does_not_lose_track_of_what_was_running(

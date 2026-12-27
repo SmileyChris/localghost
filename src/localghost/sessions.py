@@ -372,6 +372,8 @@ class Shared:
     up: bool
     # Made by `docker compose run`, which `up` neither starts nor replaces.
     one_off: bool = False
+    # The project folder it was made from.
+    folder: str = ""
 
 
 def shared_containers(project: str) -> list[Shared]:
@@ -379,44 +381,43 @@ def shared_containers(project: str) -> list[Shared]:
 
     Fails if Docker can't say, which is no reason to think there are none.
     """
+    listed = _docker(
+        project,
+        "ps", "--all", "--quiet",
+        "--filter", f"label=com.docker.compose.project={project}",
+        "--filter", "label=traefik.enable=true",
+    ).split()  # fmt: skip
+    if not listed:
+        return []
+    found = []
+    # Inspected, as only that tells an empty label from none at all.
+    for container in json.loads(_docker(project, "inspect", *listed)):
+        labels = container["Config"]["Labels"] or {}
+        # Read as the hub's provider does; without the label it is shared.
+        if labels.get(TAILNET_LABEL, "true").strip().lower() in ("true", "1"):
+            compose = "com.docker.compose"
+            found.append(
+                Shared(
+                    container["Name"].removeprefix("/"),
+                    labels.get(f"{compose}.service", ""),
+                    container["State"]["Status"] not in ("created", "exited", "dead"),
+                    labels.get(f"{compose}.oneoff") == "True",
+                    labels.get(f"{compose}.project.working_dir", ""),
+                )
+            )
+    return found
+
+
+def _docker(project: str, *arguments: str) -> str:
     result = subprocess.run(
-        [
-            "docker", "ps", "--all", "--no-trunc",
-            "--filter", f"label=com.docker.compose.project={project}",
-            "--filter", "label=traefik.enable=true",
-            "--format",
-            '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.service"}}'
-            '\t{{.Label "com.docker.compose.oneoff"}}'
-            # Quoted, as this one may hold anything.
-            f'\t{{{{printf "%q" (.Label "{TAILNET_LABEL}")}}}}',
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )  # fmt: skip
+        ["docker", *arguments], check=False, capture_output=True, text=True
+    )
     if result.returncode:
         raise click.ClickException(
             f"Docker could not say which containers of {project} are shared: "
             f"{(result.stderr or '').strip()}"
         )
-    rows = [line.split("\t") for line in result.stdout.splitlines()]
-    return [
-        Shared(name, service, state not in _DOWN, one_off == "True")
-        for name, state, service, one_off, label in rows
-        # Read as the hub's provider does; without the label it is shared.
-        if _unquoted(label).strip().lower() in ("", "true", "1")
-    ]
-
-
-_DOWN = frozenset({"created", "exited", "dead"})
-
-
-def _unquoted(text: str) -> str:
-    try:
-        return str(json.loads(text))
-    except ValueError:
-        # Escaped in some way only Go knows, so no plain word either.
-        return text
+    return result.stdout
 
 
 def state(session: Session) -> str | None:
