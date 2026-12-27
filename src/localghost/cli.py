@@ -3335,15 +3335,16 @@ def _check_none_left_shared(
     ]
     if strays:
         names = [item.name for item in strays]
-        elsewhere = sorted(
-            {
-                item.folder or "an unknown folder"
-                for item in strays
-                if not item.folder or Path(item.folder).resolve() != folder.resolve()
-            }
+        elsewhere = any(
+            not item.folder or Path(item.folder).resolve() != folder.resolve()
+            for item in strays
+        )
+        origins = " and ".join(
+            f"{item.name} was made from {item.folder or 'an unknown folder'}"
+            for item in strays
         )
         fix = (
-            f"made from {' and '.join(elsewhere)}. Remove what you don't need there, "
+            f"{origins}. Remove what you don't need there, "
             "or run this copy under another name with --name"
             if elsewhere
             else f"remove with: docker rm --force {' '.join(names)}"
