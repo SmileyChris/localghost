@@ -244,7 +244,58 @@ def test_detached_leader_relays_a_loopback_application(monkeypatch):
 
     # Nothing is left of a detached run but this leader, so it has to raise
     # the relay a foreground run would, and still report the app's status.
-    status = detached.main(["8001", "isolated", "sh", "-c", "sleep 0.3; exit 4"])
+    status = detached.main(
+        ["8001", "isolated", "custom", "sh", "-c", "sleep 0.3; exit 4"]
+    )
 
     assert status == 4
     assert relayed == [(ports.Listener("127.0.0.1", 8001), "172.17.0.1", 8001)]
+
+
+@pytest.fixture
+def leader(monkeypatch):
+    """Run the detached leader against made-up listeners, quickly."""
+    from localghost import detached, runner
+
+    relayed = []
+
+    @contextlib.contextmanager
+    def forwarding(target, *, bind, port):
+        relayed.append((target, bind, port))
+        yield
+
+    def run(run_type, *opened, relay_grace=0.0):
+        monkeypatch.setattr(detached.ports, "listeners", lambda pgid: list(opened))
+        monkeypatch.setattr(detached.forwarder, "gateway", lambda: "172.17.0.1")
+        monkeypatch.setattr(detached.forwarder, "forwarding", forwarding)
+        monkeypatch.setattr(detached, "_POLL", 0.02)
+        monkeypatch.setattr(detached, "_WRONG_PORT_NOTE", 0.05)
+        monkeypatch.setattr(runner, "RELAY_GRACE", relay_grace)
+        status = detached.main(["8001", "shared", run_type, "sleep", "0.3"])
+        assert status == 0
+        return relayed
+
+    return run
+
+
+def test_detached_leader_logs_an_application_on_the_wrong_port(leader, capsys):
+    relayed = leader("custom", ports.Listener("127.0.0.1", 9100))
+
+    output = capsys.readouterr().out
+    assert relayed == []
+    assert output.count("listening on 127.0.0.1:9100, not on port 8001") == 1
+
+
+def test_detached_leader_relays_a_dev_server_that_ignored_its_port(leader, capsys):
+    landed = ports.Listener("127.0.0.1", 5174)
+
+    assert leader("vite", landed) == [(landed, "172.17.0.1", 8001)]
+    assert "8001 to port 5174" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("opened", [(), (ports.Listener("0.0.0.0", 8001),)])
+def test_detached_leader_says_nothing_without_a_wrong_port(leader, capsys, opened):
+    helper = (ports.Listener("127.0.0.1", 9100),) if opened else ()
+
+    assert leader("custom", *opened, *helper) == []
+    assert capsys.readouterr().out == ""

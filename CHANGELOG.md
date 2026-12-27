@@ -12,6 +12,27 @@ uses [Semantic Versioning](https://semver.org/).
   `localghost guide TOPIC` covers `run`, `save`, `compose`, `forward` and
   `troubleshoot`. `localghost --help` mentions it.
 
+### Changed
+
+- `run` and `save` use a `name:` in the Compose file as the project name, as
+  `docker compose` does, below `COMPOSE_PROJECT_NAME`. They used the directory
+  name, so `run` and `docker compose up` could start two separate projects. A
+  project localghost already remembers under its directory name keeps it, along
+  with its containers and volumes.
+- `status --json` and `sessions list --json` no longer include `bridge_yaml`,
+  an internal definition that made up much of the output.
+- `run --detach` on a Compose project without routing suggests `save` and then
+  `run --detach`, rather than `save --run`, which runs in the foreground.
+
+### Fixed
+
+- A detached application that listens on the wrong port is explained in its log
+  after ten seconds, where there was only a ghost page and an empty log. A Vite
+  or Astro server that ignored its port is relayed to, as in a foreground run.
+  Both need a native Linux Docker daemon.
+- `save --isolate` on a detected project type saved a random host port as the
+  application's own port.
+
 ## [4.9.0] - 2026-12-09
 
 ### Fixed

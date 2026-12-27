@@ -14,7 +14,7 @@ Start here:
 | 404 "nothing is running at ..." | No route has that hostname. Compare it with `{localghost} status`. For Compose, see `{localghost} guide compose` |
 | Any other 404 | It comes from the app |
 | 502 | Normal for the first seconds. If it stays, the route exists but the app isn't answering: read its log. In Compose, check that it listens on 0.0.0.0 and that the port label is right |
-| 503 "is offline" page | Normal for the first seconds after a start. If it stays, read the log. The app exited, or it is listening on another port, which the log may not say. Fix that, then `{localghost} restart NAME --detach` |
+| 503 "is offline" page | Normal for the first seconds after a start. If it stays, read the log. The app exited, or it is listening on another port; on Linux the log says which after about ten seconds. Fix that, then `{localghost} restart NAME --detach` |
 | 503 "is waiting" page | A forward has no server to route to. `session.route` in `{localghost} sessions list --json` says why |
 | 400 or 403 from the app | The framework rejects the hostname; see below |
 | "port ... is already in use" | Pass another `--port`, or `--isolate` on Linux. If it is this project's own server, use `forward`, with a new name if the project has been run before |

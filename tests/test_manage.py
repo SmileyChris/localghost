@@ -59,6 +59,18 @@ def test_sessions_list_marks_a_dead_session_stopped(tmp_path) -> None:
     assert "stopped" in result.output
 
 
+@pytest.mark.parametrize("command", [["sessions", "list"], ["status"]])
+def test_json_leaves_out_the_bridge_definition(tmp_path, monkeypatch, command) -> None:
+    monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
+    _session(tmp_path, pid=os.getpid(), bridge_yaml="services: {}\n")
+
+    result = CliRunner().invoke(cli, [*command, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert "bridge_yaml" not in result.output
+    assert '"session": {' in result.output
+
+
 def test_sessions_list_json_is_machine_readable(tmp_path) -> None:
     session = _session(tmp_path, pid=os.getpid())
 

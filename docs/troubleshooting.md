@@ -282,6 +282,10 @@ Otherwise it stops the application rather than leave a URL that cannot
 resolve, and the error lists every address the application's processes are
 listening on.
 
+A detached run is not stopped. Its URL shows the ghost page, and on a native
+Linux Docker daemon the same explanation appears in `localghost sessions logs
+NAME` after about ten seconds.
+
 Forward `"$@"` to the tool in the wrapper, or name the command directly:
 
 ```sh

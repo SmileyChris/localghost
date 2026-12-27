@@ -2099,7 +2099,7 @@ def _misplaced_run(monkeypatch, *listening, gateway="172.17.0.1", grace=0):
     monkeypatch.setattr(ports, "loopback_only", lambda pgid, port: None)
     monkeypatch.setattr(ports, "listeners", lambda pgid: list(listening))
     monkeypatch.setattr(runner.forwarder, "gateway", lambda: gateway)
-    monkeypatch.setattr(runner, "_RELAY_GRACE", grace)
+    monkeypatch.setattr(runner, "RELAY_GRACE", grace)
     monkeypatch.setattr(runner, "_WRONG_PORT_GRACE", grace)
     return _pin_recorder(monkeypatch)
 

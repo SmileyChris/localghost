@@ -83,7 +83,7 @@ SAVABLE_NON_COMPOSE_TYPES = tuple(item for item in SUPPORTED_TYPES if item != "c
 # server itself does -- a database the dev script starts first, say. A relay
 # kills nothing and rests on firm evidence, so it can be raised sooner; a run
 # is only stopped once a boot that slow would have finished.
-_RELAY_GRACE = 5.0
+RELAY_GRACE = 5.0
 _WRONG_PORT_GRACE = 30.0
 
 # Where an error sends a reader for the longer story.
@@ -996,8 +996,8 @@ def execute(
         if not misplaced_since:
             misplaced_since.append(now)
         waited = now - misplaced_since[0]
-        target = _relay_target(plan, opened)
-        if target is not None and not relay_refused and waited >= _RELAY_GRACE:
+        target = relay_target(plan.type, opened)
+        if target is not None and not relay_refused and waited >= RELAY_GRACE:
             if relay(
                 target,
                 lambda address: (
@@ -1010,7 +1010,7 @@ def execute(
             relay_refused.append(True)
         if waited < _WRONG_PORT_GRACE:
             return False
-        return stop(_misplaced_message(plan, opened))
+        return stop(misplaced_message(plan.type, plan.port, opened))
 
     try:
         # Opened before the hub is reconciled: that is the slowest step of a
@@ -1156,9 +1156,7 @@ def _unreachable_message(plan: RunPlan, found: ports.Listener) -> str:
     return "\n".join(lines)
 
 
-def _relay_target(
-    plan: RunPlan, opened: list[ports.Listener]
-) -> ports.Listener | None:
+def relay_target(run_type: str, opened: list[ports.Listener]) -> ports.Listener | None:
     """The one listener a relay may point the planned port at, if any.
 
     Only a Vite or Astro dev server that ignored its --port has a known place
@@ -1168,28 +1166,28 @@ def _relay_target(
     be a helper the dev script started first, and relaying to that would
     serve the wrong thing at the URL.
     """
-    if len(opened) != 1 or plan.type not in ("vite", "astro"):
+    if len(opened) != 1 or run_type not in ("vite", "astro"):
         return None
     only = opened[0]
-    start = DEFAULT_PORTS[plan.type]
+    start = DEFAULT_PORTS[run_type]
     return only if start <= only.port < start + ports.WALK else None
 
 
-def _misplaced_message(plan: RunPlan, opened: list[ports.Listener]) -> str:
+def misplaced_message(run_type: str, port: int, opened: list[ports.Listener]) -> str:
     """Explain an application that came up on a port other than the planned one."""
     places = [_address(item) for item in sorted(opened, key=lambda item: item.port)]
     where = (
         places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
     )
     lines = [
-        f"the application is listening on {where}, not on port {plan.port} "
+        f"the application is listening on {where}, not on port {port} "
         "where the hub expects it",
     ]
-    if plan.type in ("vite", "astro"):
+    if run_type in ("vite", "astro"):
         lines.append(
             "  the dev script appears to drop the --port localghost passes; "
-            f'forward "$@" to {plan.type}, or name the command directly: '
-            f"{COMMAND} run --port {plan.port} -- <command> --port {plan.port}"
+            f'forward "$@" to {run_type}, or name the command directly: '
+            f"{COMMAND} run --port {port} -- <command> --port {port}"
         )
     else:
         lines.append(

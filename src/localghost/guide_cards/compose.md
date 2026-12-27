@@ -9,7 +9,7 @@ A Compose project needs routing labels once. `save` writes them to
 {localghost} run --detach
 ```
 
-Don't use the `save --run` that `run` suggests; it holds your shell. Leave out
+Don't add `--run` to `save`; it holds your shell. Leave out
 `--service` and `--port` to let localghost choose, and check its choice in the
 preview. It stops with an error if it can't tell. If the project
 already has an override file, `save` names the one to update:
@@ -23,10 +23,9 @@ works once the hub is up: `{localghost} hub up`.
 
 ## Rules
 
-- NAME is `COMPOSE_PROJECT_NAME` (environment or `.env`), or the folder name.
-  `run --name` overrides it once; `save --name` is refused.
-- `run` ignores a `name:` inside the Compose file, but `docker compose up` uses it.
-  Set `COMPOSE_PROJECT_NAME` so both agree.
+- NAME is `COMPOSE_PROJECT_NAME` (environment or `.env`), then `name:` in the
+  Compose file, then the folder name. `run --name` overrides it once;
+  `save --name` is refused.
 - `run` refuses `--port` and `--isolate` here. Don't add a `--` command: it runs on
   the host instead of Compose.
 - The app must listen on 0.0.0.0 inside its container, not 127.0.0.1.

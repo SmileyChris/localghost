@@ -134,8 +134,8 @@ alongside it. Because Compose loads that file on its own, `--run` works with
 it too — unlike an `--output` pointing somewhere Compose never reads.
 
 A Compose project does not take `--name`: its public name always comes from
-Docker — `COMPOSE_PROJECT_NAME`, the `.env` file, or the directory name —
-the same precedence `docker compose` itself uses, and the routers `save`
+Docker — `COMPOSE_PROJECT_NAME`, the `.env` file, a `name:` in the Compose
+file, or the directory name — the same precedence `docker compose` itself uses, and the routers `save`
 creates are derived from that resolved model. A `--name` here would only
 rename the ghost-page registry entry, leaving it pointing at a hostname no
 router actually serves, so `save` rejects it.

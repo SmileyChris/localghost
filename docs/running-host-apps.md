@@ -615,7 +615,9 @@ When a relay starts, the run says so: `Application bound 127.0.0.1:5173;
 relaying from 172.17.0.1:5173 so the hub can reach it.`
 
 A detached run relays too: a small localghost process leads the session's
-process group, raises the relay, and notes it in the session log.
+process group, raises the relay, and notes it in the session log. It also notes
+there when the application has been listening on another port for ten seconds.
+Unlike a foreground run, it leaves that application running.
 
 Where no relay can be raised, localghost passes `--host 0.0.0.0` instead. On
 Linux with a native Docker daemon, an application that still comes up on

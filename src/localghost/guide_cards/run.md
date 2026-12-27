@@ -30,8 +30,8 @@ With `{port}`, a busy port moves to the next free one. Without it, the command
 must already listen on `--port`, and a busy port is an error.
 
 A `dev` script that wraps another script must pass its arguments on (`"$@"`),
-or the server starts on the wrong port. With `--detach` nothing reports that: the
-URL just stays 503.
+or the server starts on the wrong port. The URL stays
+503, and on Linux the log says so after about ten seconds.
 
 ## Several servers that need fixed ports
 

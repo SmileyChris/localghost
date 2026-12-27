@@ -566,6 +566,23 @@ def test_save_without_run_ignores_a_busy_port(
     assert "port = 5173" in (tmp_path / ".localghost.toml").read_text()
 
 
+def test_save_isolate_keeps_the_applications_port_not_the_host_side(
+    monkeypatch, tmp_path
+) -> None:
+    from localghost import ports
+
+    monkeypatch.setattr(ports, "isolation_available", lambda: True)
+    monkeypatch.setattr(ports, "ephemeral_port", lambda: 53729)
+    (tmp_path / "index.html").write_text("hi")
+
+    result = CliRunner().invoke(
+        cli, ["save", "-C", str(tmp_path), "--no-input", "--name", "demo", "--isolate"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "port = 8080" in (tmp_path / ".localghost.toml").read_text()
+
+
 def test_save_isolate_writes_it_to_the_config(monkeypatch, tmp_path) -> None:
     from localghost import ports
 

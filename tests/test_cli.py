@@ -2361,7 +2361,9 @@ def test_detached_run_keeps_a_leader_only_where_a_relay_can_help(
     cli_module._detach_host(plan, tmp_path)
 
     if relay:
-        assert commands[0][2:6] == ["-m", "localghost.detached", "3000", "shared"]
+        assert commands[0][2:] == [
+            "-m", "localghost.detached", "3000", "shared", "custom", "serve"
+        ]  # fmt: skip
     else:
         assert commands == [["serve"]]
 
@@ -2754,6 +2756,46 @@ def test_unconfigured_compose_run_offers_save_run_in_one_step() -> None:
         assert result.exit_code != 0
         assert "localghost save --run" in result.output
         assert "then localghost run" not in result.output
+
+        # `save --run` would hold the terminal `--detach` asked to have back.
+        detached = runner.invoke(cli, ["run", "--detach"])
+
+        assert detached.exit_code != 0
+        assert "save --run" not in detached.output
+        assert "then localghost run --detach" in detached.output
+
+
+@pytest.mark.parametrize(
+    ("declared", "dotenv", "remembered", "expected"),
+    [
+        (True, False, None, "declared"),
+        (True, True, None, "from-dotenv"),
+        (False, False, None, "folder"),
+        # Its containers and volumes are under the folder name.
+        (True, False, "folder", "folder"),
+        (True, False, "elsewhere", "declared"),
+    ],
+)
+def test_compose_run_follows_a_name_in_the_compose_file(
+    monkeypatch, tmp_path, declared, dotenv, remembered, expected
+) -> None:
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    root = tmp_path / "folder"
+    root.mkdir()
+    (root / "compose.yaml").write_text(
+        ("name: declared\n" if declared else "") + "services: {}\n"
+    )
+    if dotenv:
+        (root / ".env").write_text("COMPOSE_PROJECT_NAME=from-dotenv\n")
+    if remembered:
+        directory = root if remembered == "folder" else tmp_path
+        registry.record("folder", directory, "compose")
+    install_compose(monkeypatch, {**routed_compose_model(), "name": "declared"})
+
+    result = CliRunner().invoke(cli, ["run", "-C", str(root), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert f"//{expected}.localhost" in result.output
 
 
 def test_compose_run_detached_twice_keeps_one_session(monkeypatch, tmp_path) -> None:

@@ -83,6 +83,7 @@ from .ports import PortInUse
 from .roots import discover_config, resolve_root
 from .routes import active_routes, proxy_is_running
 from .runner import (
+    COMPOSE_FILENAMES,
     GENERIC_NAMES,
     RUN_TYPES,
     RunPlan,
@@ -751,6 +752,9 @@ def _projects() -> list[dict[str, object]]:
             and Path(str(project["directory"])).is_dir()
         )
         project["session"] = latest.as_dict() if latest else None
+        if latest:
+            # Internal, and by far the bulk of the JSON this feeds.
+            del project["session"]["bridge_yaml"]
     return projects
 
 
@@ -2182,7 +2186,9 @@ def _run(
                 "Compose owns them"
             )
         project = resolved.name or _local_project_name(resolved.root)
-        _check_compose_routing(resolved.root, project)
+        # Settled once: asking again could cost another `docker compose config`.
+        resolved = replace(resolved, name=project)
+        _check_compose_routing(resolved.root, project, detach)
         if dry_run:
             compose_dry_run(
                 project=project,
@@ -2715,7 +2721,7 @@ def _detach_host(plan: RunPlan, cwd: Path) -> None:
             mode = "shared" if plan.app_port is None else "isolated"
             command = [
                 sys.executable, "-I", "-m", "localghost.detached",
-                str(plan.port), mode, *command,
+                str(plan.port), mode, plan.type, *command,
             ]  # fmt: skip
         with log.open("ab") as handle:
             # `start_new_session` makes the child a process-group leader, which
@@ -2751,7 +2757,9 @@ def _detach_host(plan: RunPlan, cwd: Path) -> None:
     success(f"Started detached session for {plan.name}.localhost.")
 
 
-def _check_compose_routing(compose_root: Path, project: str) -> None:
+def _check_compose_routing(
+    compose_root: Path, project: str, detach: bool = False
+) -> None:
     """Refuse a compose run whose project isn't wired to the hub.
 
     Reads the merged model via `resolve_compose`, never a file on disk,
@@ -2771,10 +2779,16 @@ def _check_compose_routing(compose_root: Path, project: str) -> None:
     if problem is None:
         return
     label = compose_file.name if compose_file else "the Compose project"
+    # `save --run` stays in the foreground, which `run --detach` asked not to do.
+    fix = (
+        f"run {COMMAND} save to save the routing setup, then "
+        f"{COMMAND} run --detach to start it"
+        if detach
+        else f"run {COMMAND} save --run to save the routing setup and start it"
+    )
     raise click.ClickException(
         f"found {label} but {problem}, so nothing would be reachable at "
-        f"{_proxy_origin(project)}; run {COMMAND} save --run to save the "
-        "routing setup and start it"
+        f"{_proxy_origin(project)}; {fix}"
     )
 
 
@@ -2782,8 +2796,8 @@ def _run_compose(
     cwd: Path, name: str | None, detach: bool, *, status_bar: bool = True
 ) -> None:
     # Same precedence save uses -- COMPOSE_PROJECT_NAME, then .env, then
-    # the directory -- so this and a plain `docker compose up` agree on the
-    # project rather than building two stacks from one directory.
+    # `name:`, then the directory -- so this and a plain `docker compose up`
+    # agree on the project rather than building two stacks from one directory.
     project = name or _local_project_name(cwd)
     title()
     public_origin = _proxy_origin(project)
@@ -4290,7 +4304,9 @@ def _run_config_from_plan(
     return RunConfig(
         type=None if plan.type == "custom" else plan.type,
         name=explicit_name,
-        port=plan.wanted_port or plan.port,
+        # Isolated, `port` is a throwaway on the host side; the application's own
+        # port is the setting.
+        port=plan.wanted_port or plan.app_port or plan.port,
         command=(source_command or plan.command) if plan.type == "custom" else (),
         isolate=plan.isolate,
     )
@@ -4346,6 +4362,13 @@ def _is_interactive(no_input: bool) -> bool:
 
 
 def _local_project_name(root: Path | None = None) -> str:
+    """The Compose project name, by Compose's own precedence.
+
+    A `name:` in the Compose file is read back from Compose, which knows how
+    to merge and interpolate it. A project already remembered under its folder
+    name keeps that one: its containers and volumes belong to it, and changing
+    projects would start it again with empty ones.
+    """
     if project_name := os.environ.get("COMPOSE_PROJECT_NAME"):
         return project_name
 
@@ -4358,7 +4381,30 @@ def _local_project_name(root: Path | None = None) -> str:
                 return match.group(1).strip("'\"")
 
     normalized = re.sub(r"[^a-z0-9_-]+", "", root.name.lower())
-    return normalized.lstrip("-_")
+    folder = normalized.lstrip("-_")
+    if not _declares_project_name(root) or any(
+        entry.name == folder
+        and entry.type == "compose"
+        and Path(entry.directory).resolve() == root.resolve()
+        for entry in registry.entries()
+        if not registry.is_forward(entry)
+    ):
+        return folder
+    return str(resolve_compose((), cwd=root).get("name") or folder)
+
+
+def _declares_project_name(root: Path) -> bool:
+    """Might a Compose file here have a top-level `name:`?
+
+    Only saves asking Docker, so it may say yes too often but not no.
+    """
+    return any(
+        re.search(
+            r"""^["']?name["']?\s*:""", path.read_text(encoding="utf-8"), re.MULTILINE
+        )
+        for name in (*COMPOSE_FILENAMES, *COMPOSE_OVERRIDE_NAMES)
+        if (path := root / name).is_file()
+    )
 
 
 def _select_candidate(

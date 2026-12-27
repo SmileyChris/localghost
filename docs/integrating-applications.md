@@ -26,8 +26,14 @@ hostname you want. For example, set it in `.env`:
 COMPOSE_PROJECT_NAME=my-project
 ```
 
-You can instead use the `COMPOSE_PROJECT_NAME` environment variable or
-Compose's project-name option.
+You can instead use the `COMPOSE_PROJECT_NAME` environment variable, a `name:`
+in the Compose file, or Compose's project-name option.
+
+Localghost before 4.10 ignored `name:` and used the directory name. A project it
+already remembers that way keeps the directory name, because its containers and
+volumes belong to it. To move one to its `name:`, stop it, run
+`localghost sessions forget NAME`, and start it again. The new project starts
+with empty named volumes; the old ones stay under the old name.
 
 ## Primary service
 
