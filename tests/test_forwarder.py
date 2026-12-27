@@ -258,7 +258,7 @@ def leader(monkeypatch):
 
     Each step is what one look finds; the last one lasts.
     """
-    from localghost import detached, misplaced
+    from localghost import detached
 
     relayed = []
 
@@ -279,7 +279,6 @@ def leader(monkeypatch):
         monkeypatch.setattr(detached.forwarder, "forwarding", forwarding)
         monkeypatch.setattr(detached, "_POLL", 0.02)
         monkeypatch.setattr(detached, "_WRONG_PORT_NOTE", note)
-        monkeypatch.setattr(misplaced, "RELAY_GRACE", 0.0)
         assert detached.main(["8001", "shared", run_type, "sleep", "0.4"]) == 0
         return relayed
 
@@ -297,11 +296,14 @@ def test_detached_leader_logs_an_application_on_the_wrong_port(leader, capsys):
     assert output.count("listening on 127.0.0.1:9100, not on port 8001") == 1
 
 
-def test_detached_leader_relays_a_dev_server_that_ignored_its_port(leader, capsys):
-    landed = ports.Listener("127.0.0.1", 5174)
+def test_detached_leader_never_relays_to_another_port(leader, capsys):
+    # It could be a helper, up before the application itself.
+    helper = ports.Listener("127.0.0.1", 5173)
 
-    assert leader("vite", [landed]) == [(landed, "172.17.0.1", 8001)]
-    assert "8001 to port 5174" in capsys.readouterr().out
+    relayed = leader("vite", *[[helper]] * 6, [helper, _LOOPBACK], note=0.04)
+
+    assert relayed == [(_LOOPBACK, "172.17.0.1", 8001)]
+    assert "listening on 127.0.0.1:5173, not on port 8001" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("opened", [[], [_REACHABLE, _HELPER]])

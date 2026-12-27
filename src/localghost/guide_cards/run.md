@@ -20,7 +20,8 @@ different `--name`; don't stop the other.
 
 ## Any other command
 
-Put it after `--`, with `{port}` where it takes its port:
+Put it after `--`, with `{port}` where it takes its port. It needs `--port` or
+`--type`. A server that listens only on 127.0.0.1 is normally fine:
 
 ```sh
 {localghost} run --detach --port 8000 -- just dev {port}
@@ -34,9 +35,8 @@ With `{port}`, a busy port moves to the next free one. Without it, the command
 must already listen on `--port`, and a busy port is an error.
 
 A `dev` script that wraps another script must pass its arguments on (`"$@"`),
-or the server starts on the wrong port. The URL usually stays 503. With native
-Docker on Linux the log says so after about ten seconds, and a detected Vite or
-Astro app may be routed anyway.
+or the server starts on the wrong port. The URL stays 503. With native
+Docker on Linux the log says so after about ten seconds.
 
 ## Several servers that need fixed ports
 
@@ -61,7 +61,8 @@ Host services such as a local database are then not on 127.0.0.1, and only the
 
 - Host logs keep earlier runs, so read the end. `sessions stop` ends access to
   them, so read them first.
-- `restart` also starts a stopped app. It reads `.localghost.toml` again, but the
+- `sessions stop` keeps the project, so `restart` can start it again;
+  `sessions forget` drops it. `restart` reads `.localghost.toml` again, but the
   name and options the app was started with win. To change those, stop it and
   use `run`.
 - If `restart` says the app runs in someone's terminal, ask before stopping it.

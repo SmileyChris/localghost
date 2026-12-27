@@ -17,8 +17,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `run` says when a plain `docker compose` command would use a different project,
   such as with a `name:` in the Compose file. Each has its own volumes, so data
   could seem to be missing. The project `run` uses hasn't changed.
-- `run` refuses a Compose project called `localghost`, `traefik` or `trust`, as
-  `save` does. Those belong to the hub.
+- `run` and `restart` refuse a Compose project called `localghost`, which is the
+  hub's own.
 - `status --json` and `sessions list --json` no longer include `bridge_yaml`,
   an internal definition that made up much of the output.
 - `run --detach` on a Compose project without routing suggests `save` and then
@@ -27,16 +27,19 @@ uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - A detached application that listens on the wrong port is explained in its log
-  after ten seconds, where there was only a ghost page and an empty log. A Vite
-  or Astro server that ignored its port is relayed to, as in a foreground run.
-  Both need a native Linux Docker daemon.
+  after ten seconds, where there was only a ghost page and an empty log. This
+  needs a native Linux Docker daemon.
 - A detached application stayed unreachable if something briefly tested its port
   just before it started.
 - `run --detach` no longer holds a terminal when the application is already
   running in the background. It connected to it, as a plain `run` does.
+- `run -C` with a relative path, such as `run -C app`, remembers the full path.
+  `restart NAME` from another directory said the project no longer existed, and
+  `sessions list` showed it as missing. Run an affected project once more to
+  correct it.
 - `save --extend` keeps `root` in `.localghost.toml`. It dropped the setting, so
   the next `run` could not find the application. `save --type compose --extend`
-  keeps `root` and `name` too.
+  keeps `name`, too.
 - `save --isolate` on a detected project type saved a random host port as the
   application's own port. Correct the `port` in a config saved that way by hand.
 

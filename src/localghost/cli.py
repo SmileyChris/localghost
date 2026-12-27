@@ -73,7 +73,7 @@ from .feedback import (
     warning,
 )
 from .generator import (
-    RESERVED_NAMES,
+    PROXY_NETWORK,
     Candidate,
     choose_port,
     create_dockerfile_compose,
@@ -600,6 +600,9 @@ def _restart_entry(
             f"remembered directory '{directory}' no longer exists; "
             f"forget it with: {COMMAND} sessions forget {entry.name}"
         )
+    if entry.type == "compose":
+        # Before stopping anything that could not then be started again.
+        _refuse_hub_project(str(overrides["name"] or entry.name))
     running = None if overrides["dry_run"] else live_session(entry.name)
     if running is not None:
         if not running.detached:
@@ -2197,11 +2200,9 @@ def _run(
             )
         model = resolve_compose((), cwd=resolved.root)
         project = resolved.name or _local_project_name(resolved.root)
-        if project in RESERVED_NAMES:
-            raise reserved_name_error(project)
+        _refuse_hub_project(project)
         _check_compose_routing(resolved.root, project, model, detach)
-        if resolved.name is None:
-            _note_other_compose_name(project, model)
+        _note_other_compose_name(project, model)
         # Settled once, so everything below acts on the same project.
         resolved = replace(resolved, name=project)
         if dry_run:
@@ -4098,9 +4099,11 @@ def _pin_compose_type(
     `-f/--file` or `--output`: an explicit file stack is inspected from the
     invocation directory, which is not necessarily a project root.
     """
-    # The rest of an existing file is for a host run, which Compose would refuse.
+    # The name decides which project's containers and volumes these are. The rest
+    # of an existing file is for a host run, and a `root` would send the next run
+    # past the project just saved.
     existing = load_config(root / CONFIG_NAME, local=False)
-    config = RunConfig(type="compose", name=existing.name, root=existing.root)
+    config = RunConfig(type="compose", name=existing.name)
     if dry_run:
         _preview(root / CONFIG_NAME, render_run_config(config))
         return
@@ -4401,6 +4404,12 @@ def _local_project_name(root: Path | None = None) -> str:
 
     normalized = re.sub(r"[^a-z0-9_-]+", "", root.name.lower())
     return normalized.lstrip("-_")
+
+
+def _refuse_hub_project(project: str) -> None:
+    """`up` or `down` on the Compose project `localghost` acts on the hub itself."""
+    if project == PROXY_NETWORK:
+        raise reserved_name_error(project)
 
 
 def _note_other_compose_name(project: str, model: dict[str, object]) -> None:

@@ -2770,7 +2770,7 @@ def test_unconfigured_compose_run_offers_save_run_in_one_step() -> None:
     [
         # Its containers, volumes and hostname are under the folder name.
         ([], None, "folder", True),
-        (["--name", "chosen"], None, "chosen", False),
+        (["--name", "chosen"], None, "chosen", True),
         ([], "declared", "declared", False),
     ],
 )
@@ -2790,11 +2790,13 @@ def test_compose_run_says_when_docker_compose_would_use_another_project(
     assert result.exit_code == 0, result.output
     assert f"//{expected}.localhost" in result.output
     assert ("uses declared" in result.stderr) is noted
-    assert ("add -p folder" in result.stderr) is noted
+    assert (f"add -p {expected}" in result.stderr) is noted
 
 
 @pytest.mark.parametrize("name", ["localghost", "traefik"])
-def test_compose_run_refuses_the_hubs_own_names(monkeypatch, tmp_path, name) -> None:
+def test_compose_run_refuses_only_the_hubs_own_project(
+    monkeypatch, tmp_path, name
+) -> None:
     # `up` or `down` on the project `localghost` would act on the hub itself.
     monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
     root = tmp_path / name
@@ -2803,6 +2805,20 @@ def test_compose_run_refuses_the_hubs_own_names(monkeypatch, tmp_path, name) -> 
     install_compose(monkeypatch, routed_compose_model(project=name))
 
     result = CliRunner().invoke(cli, ["run", "-C", str(root), "--dry-run"])
+
+    assert (result.exit_code != 0) is (name == "localghost"), result.output
+    assert ("reserved" in result.output) is (name == "localghost")
+
+
+def test_restart_refuses_the_hubs_project_before_stopping_it(
+    monkeypatch, tmp_path
+) -> None:
+    registry.record("localghost", tmp_path, "compose", detached=True)
+    monkeypatch.setattr(
+        "localghost.cli.live_session", lambda name: pytest.fail("looked to stop it")
+    )
+
+    result = CliRunner().invoke(cli, ["restart", "localghost", "--detach"])
 
     assert result.exit_code != 0
     assert "reserved" in result.output

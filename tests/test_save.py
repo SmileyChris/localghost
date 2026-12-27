@@ -665,7 +665,7 @@ def test_save_keeps_the_root_a_config_already_has(
     assert "8499" in again.output
 
 
-def test_pinning_compose_keeps_the_name_and_root_already_saved(tmp_path) -> None:
+def test_pinning_compose_keeps_only_the_name_already_saved(tmp_path) -> None:
     from localghost import cli as cli_module
 
     config = tmp_path / ".localghost.toml"
@@ -675,8 +675,6 @@ def test_pinning_compose_keeps_the_name_and_root_already_saved(tmp_path) -> None
         tmp_path, extend=True, dry_run=False, interactive=False
     )
 
-    # A different name would start a different Compose project; a port is
-    # refused for Compose.
-    assert config.read_text() == (
-        '[run]\ntype = "compose"\nname = "kept"\nroot = "deploy"\n'
-    )
+    # A different name would start a different Compose project. A port is
+    # refused for Compose, and a root would lead `run` to another one.
+    assert config.read_text() == '[run]\ntype = "compose"\nname = "kept"\n'

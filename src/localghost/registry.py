@@ -83,7 +83,8 @@ def record(
     entry = RegistryEntry(
         hostname=f"{name}.localhost",
         name=name,
-        directory=str(directory),
+        # `run -C app` gives a path that means nothing from another directory.
+        directory=str(directory.resolve()),
         type=run_type,
         last_started=datetime.now(UTC)
         .astimezone()

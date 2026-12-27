@@ -25,7 +25,8 @@ import subprocess
 import sys
 import time
 
-from . import forwarder, misplaced, ports
+from . import forwarder, ports
+from .misplaced import misplaced_message
 
 _POLL = 0.5
 
@@ -81,20 +82,19 @@ def main(argv: list[str]) -> int:
                     continue
                 now = time.monotonic()
                 misplaced_since = misplaced_since or now
-                waited = now - misplaced_since
-                if waited >= misplaced.RELAY_GRACE:
-                    target = misplaced.relay_target(run_type, opened)
-                if target is None:
-                    if (
-                        waited >= _WRONG_PORT_NOTE
-                        and not noted
-                        # A server that left this process group is still there.
-                        and not ports.listeners_on(port)
-                    ):
-                        noted = True
-                        message = misplaced.misplaced_message(run_type, port, opened)
-                        print(f"localghost: so far, {message}", flush=True)
-                    continue
+                if (
+                    now - misplaced_since >= _WRONG_PORT_NOTE
+                    and not noted
+                    # A server that left this process group is still there.
+                    and not ports.listeners_on(port)
+                ):
+                    # Only said, never relayed to as a foreground run may: a
+                    # helper that came up first would be served for good, with
+                    # nobody watching.
+                    noted = True
+                    message = misplaced_message(run_type, port, opened)
+                    print(f"localghost: so far, {message}", flush=True)
+                continue
             settled = True
             address = forwarder.gateway()
             try:
@@ -106,10 +106,8 @@ def main(argv: list[str]) -> int:
             except OSError as exc:
                 print(f"localghost: cannot relay to {target.port}: {exc}", flush=True)
                 continue
-            where = f" to port {target.port}" if target.port != port else ""
             print(
-                f"localghost: relaying {address}:{port}{where} "
-                "so the hub can reach it.",
+                f"localghost: relaying {address}:{port} so the hub can reach it.",
                 flush=True,
             )
 

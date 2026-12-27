@@ -31,6 +31,16 @@ def test_record_overwrites_and_refreshes(tmp_path, monkeypatch):
     assert entries[0].type == "compose"
 
 
+def test_record_keeps_the_full_path_of_a_relative_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    registry.record("app", Path("app"), "html")
+
+    assert registry.entries()[0].directory == str((tmp_path / "app").resolve())
+
+
 def test_entries_skips_unreadable_files(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
     registry.record("good", tmp_path, "vite")

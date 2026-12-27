@@ -28,8 +28,9 @@ Keys: `type`, `name`, `root`, `port`, `command`, `isolate`. All are optional,
 but `command` needs `port` or `type`. An unknown key is an error.
 
 - The port is saved too. A saved port that is busy makes `run` fail, except for a
-  command with `{port}`, which moves to the next free one. If the default was busy
-  when you saved, the file holds the port it moved to; check it.
+  command with `{port}`, which moves to the next free one. If a detected
+  app's default port was busy when you saved, the file holds the port it moved to;
+  check it.
 - An existing file is not changed without `--extend`, which keeps a `.bak` copy.
   Comments inside `[run]` are lost.
 - `--local` saves personal settings to the uncommitted `.localghost.local.toml`:

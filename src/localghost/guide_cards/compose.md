@@ -11,7 +11,8 @@ A Compose project needs routing labels once. `save` writes them to
 
 Don't add `--run` to `save`; it holds your shell. Leave out `--service` and
 `--port` to let localghost choose, and check its choice in the preview: it always
-picks a service, even on a tie. If the project already has an override file,
+picks a service, even on a tie. If that service declares no port, or several, it
+stops until you give `--port`. If the project already has an override file,
 `save` names the one to update:
 
 ```sh
