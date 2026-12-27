@@ -95,7 +95,7 @@ def load_state() -> TailscaleState | None:
         raise TailscaleError(f"invalid saved Tailscale state in {path}: {exc}") from exc
 
 
-# Vite 6.1 and later adds these to the hosts a project allows.
+# Vite 6.1 and later adds this to the hosts a project allows.
 VITE_ALLOWED_HOSTS = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
 
 
@@ -103,21 +103,26 @@ def application_environment(hostnames: Iterable[str]) -> dict[str, str]:
     """This process's environment, with Vite told of the tailnet names.
 
     Vite answers `.localhost` names but refuses any other it wasn't given.
-    `hostnames` are without their suffix. Only they are allowed, never the whole
-    suffix, as that can be a public domain where anyone could own a name.
+    `hostnames` are the application's, without their suffix. A value already
+    set is left alone: before 8.1 Vite reads it as one host, commas and all.
     """
     environment = os.environ.copy()
+    names = list(hostnames)
+    if not names or environment.get(VITE_ALLOWED_HOSTS):
+        return environment
     try:
         state = load_state()
     except TailscaleError:
-        state = None
-    if state is not None:
-        hosts = environment.get(VITE_ALLOWED_HOSTS, "").split(",")
-        # The leading dot allows the name itself and any below it.
-        hosts += [f".{hostname}.{state.suffix}" for hostname in hostnames]
-        allowed = dict.fromkeys(host.strip() for host in hosts if host.strip())
-        if allowed:
-            environment[VITE_ALLOWED_HOSTS] = ",".join(allowed)
+        return environment
+    if state is None:
+        return environment
+    if suffix_is_public(state.suffix):
+        # Anyone could own a name under it, so allow no more than is routed.
+        allowed = ",".join(f"{name}.{state.suffix}" for name in names)
+    else:
+        # One value for every name, so that any Vite can read it.
+        allowed = f".{state.suffix}"
+    environment[VITE_ALLOWED_HOSTS] = allowed
     return environment
 
 

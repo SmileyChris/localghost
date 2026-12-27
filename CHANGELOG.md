@@ -28,7 +28,7 @@ uses [Semantic Versioning](https://semver.org/).
 - Vite 6.1 and later answers at an application's tailnet name, where it said
   "This host is not allowed". A Compose service needs
   `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:` in its `environment:` once, and
-  `run` says so if it is missing.
+  `run` warns when it finds Vite without it.
 
 ### Changed
 

@@ -125,8 +125,11 @@ def vite_services_without(model: dict[str, Any], variable: str) -> list[str]:
     found = []
     for name in services_on_tailnet(model):
         service = model["services"][name]
-        words = [service.get("command"), service.get("entrypoint")]
-        looks_like_vite = "vite" in str(words) or 5173 in declared_ports(service)
+        words = str([service.get("command"), service.get("entrypoint")])
+        looks_like_vite = (
+            re.search(r"\bvite\b", words) is not None
+            or 5173 in declared_ports(service)
+        )
         # Compose lists a variable it passes through even while it is unset.
         if looks_like_vite and variable not in (service.get("environment") or {}):
             found.append(name)

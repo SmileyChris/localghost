@@ -242,10 +242,15 @@ values, tagged devices, and what to trust.
 ### Vite
 
 Vite refuses host names it wasn't told about, with `403` and "This host is not
-allowed". While the hub is shared, `localghost run` tells it the application's
-tailnet name through `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`, which Vite 6.1
-and later adds to the project's own `server.allowedHosts`. `localghost restart`
-an application that was running before you shared the hub or changed its suffix.
+allowed". While the hub is shared, `localghost run` allows names under the
+suffix through `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`, which Vite 6.1 and later
+adds to the project's own `server.allowedHosts`. If you have set that variable
+yourself, `run` leaves it as it is. `localghost restart` an application that was
+running before you shared the hub or changed its suffix.
+
+Under a [public suffix](#share-it) such as `dev`, where others can own names, only
+the application's own are allowed. A Compose project with several needs Vite 8.1,
+the first to read more than one.
 
 A container only sees the variables its service lists, so a Compose service
 running Vite needs this once, with no value:
@@ -255,7 +260,8 @@ running Vite needs this once, with no value:
       __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:
 ```
 
-`localghost run` fills it in, and says so if the line is missing. A plain
+`localghost run` fills it in, and warns if the line is missing from a service
+that runs `vite` or uses its port, 5173. A plain
 `docker compose up` leaves it unset, as it is for anyone who isn't sharing a hub.
 For an older Vite, add the name to `server.allowedHosts` instead.
 

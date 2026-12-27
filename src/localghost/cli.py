@@ -3687,17 +3687,19 @@ def _report_tailnet_origin(hostname: str, *, err: bool = False) -> None:
 
 
 def _explain_vite_hosts(model: dict[str, object]) -> None:
-    """Say how a Compose service running Vite can answer at its tailnet name.
+    """Warn of a Compose service whose Vite may refuse its tailnet name.
 
     `run` sets the variable, but a container only sees what its service lists.
     """
     if _tailnet_origin("") is None:
         return
     for service in vite_services_without(model, VITE_ALLOWED_HOSTS):
-        info(
-            f"If Vite in '{service}' refuses the tailnet name, add "
-            f"`{VITE_ALLOWED_HOSTS}:` to its `environment:`, with no value; "
-            "`run` fills it in."
+        warning(
+            "Vite may refuse the tailnet name",
+            [
+                f"add `{VITE_ALLOWED_HOSTS}:` to the `environment:` of "
+                f"'{service}', with no value; `run` fills it in"
+            ],
         )
 
 

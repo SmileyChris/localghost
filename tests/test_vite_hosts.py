@@ -53,8 +53,22 @@ def _model(**services: dict) -> dict:
 # --- the variable
 
 
-def test_an_application_is_allowed_its_own_tailnet_name(hosting) -> None:
-    assert _plan().environment()[VITE_ALLOWED_HOSTS] == ".shop.tail1234"
+def _public_hosting() -> None:
+    save_state(TailscaleState("example.com", "dev", ("100.64.0.1",), {}))
+
+
+def test_names_under_a_private_suffix_are_allowed_as_one_value(hosting) -> None:
+    # Vite before 8.1 doesn't split the variable, so one has to cover them all.
+    assert _plan().environment()[VITE_ALLOWED_HOSTS] == ".tail1234"
+    environment = application_environment(["shop", "admin"])
+    assert environment[VITE_ALLOWED_HOSTS] == ".tail1234"
+
+
+def test_only_its_own_names_are_allowed_under_a_public_suffix() -> None:
+    _public_hosting()
+    assert _plan().environment()[VITE_ALLOWED_HOSTS] == "shop.dev"
+    environment = application_environment(["shop", "admin"])
+    assert environment[VITE_ALLOWED_HOSTS] == "shop.dev,admin.dev"
 
 
 def test_nothing_is_set_without_tailnet_hosting() -> None:
@@ -65,9 +79,9 @@ def test_nothing_is_set_for_an_application_kept_off_the_tailnet(hosting) -> None
     assert VITE_ALLOWED_HOSTS not in _plan(tailnet=False).environment()
 
 
-def test_hosts_already_in_the_variable_are_kept(hosting, monkeypatch) -> None:
-    monkeypatch.setenv(VITE_ALLOWED_HOSTS, "a.example, .shop.tail1234")
-    assert _plan().environment()[VITE_ALLOWED_HOSTS] == "a.example,.shop.tail1234"
+def test_a_value_already_set_is_left_alone(hosting, monkeypatch) -> None:
+    monkeypatch.setenv(VITE_ALLOWED_HOSTS, "a.example")
+    assert _plan().environment()[VITE_ALLOWED_HOSTS] == "a.example"
 
 
 def test_unreadable_hosting_state_does_not_stop_an_application(monkeypatch) -> None:
@@ -94,7 +108,7 @@ def test_a_foreground_application_receives_it(hosting, monkeypatch, tmp_path) ->
     plan = runner.RunPlan("shop", "custom", command, 1, "p", "")
 
     assert runner.execute(plan, lambda: None, cwd=tmp_path, status_bar=False) == 0
-    assert out.read_text() == ".shop.tail1234"
+    assert out.read_text() == ".tail1234"
 
 
 @pytest.mark.parametrize("detach", [True, False])
@@ -118,9 +132,10 @@ def test_compose_receives_it(hosting, monkeypatch, tmp_path, detach) -> None:
     result = CliRunner().invoke(cli, [*arguments, *(["--detach"] if detach else [])])
 
     assert result.exit_code == 0, result.output
-    assert started == [".shop.tail1234,.api.shop.tail1234"]
+    assert started == [".tail1234"]
     # The container won't see it until its service asks for it.
-    assert "If Vite in 'app' refuses the tailnet name" in result.output
+    assert "Vite may refuse the tailnet name" in result.output
+    assert "'app'" in result.output
     assert f"{VITE_ALLOWED_HOSTS}:" in result.output
 
 
@@ -142,6 +157,7 @@ def test_only_shared_services_names_are_allowed() -> None:
         ({"entrypoint": ["npx", "vite"]}, ["app"]),
         ({"expose": ["5173"]}, ["app"]),
         ({"command": ["gunicorn"], "expose": ["8000"]}, []),
+        ({"command": ["python", "manage.py", "send_invites"]}, []),
         # Compose lists a passed-through variable as null while it is unset.
         ({"expose": ["5173"], "environment": {VITE_ALLOWED_HOSTS: None}}, []),
         ({"expose": ["5173"], "labels": {"io.localghost.tailnet": "false"}}, []),
