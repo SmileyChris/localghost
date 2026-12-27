@@ -3330,7 +3330,7 @@ def _check_none_left_shared(
     if partial and kept:
         raise click.ClickException(
             f"{' and '.join(sorted(kept))} would still be shared with your tailnet, "
-            f"as its container was made before that changed; replace it with: "
+            f"having been created before that changed; replace what runs with: "
             f"{COMMAND} restart {project}"
         )
 

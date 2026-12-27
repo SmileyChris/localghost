@@ -668,7 +668,7 @@ def test_a_project_is_not_completed_around_what_would_stay_shared(
 
     assert result.exit_code == 1
     assert "api would still be shared with your tailnet" in result.output
-    assert "replace it with: localghost restart shop" in result.output
+    assert "replace what runs with: localghost restart shop" in result.output
     assert partial["ups"] == []
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
