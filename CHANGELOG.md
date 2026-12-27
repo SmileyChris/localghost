@@ -29,8 +29,6 @@ uses [Semantic Versioning](https://semver.org/).
 - A detached application that listens on the wrong port is explained in its log
   after ten seconds, where there was only a ghost page and an empty log. This
   needs a native Linux Docker daemon.
-- A detached application stayed unreachable if something briefly tested its port
-  just before it started.
 - `run --detach` no longer holds a terminal when the application is already
   running in the background. It connected to it, as a plain `run` does.
 - `run -C` with a relative path, such as `run -C app`, remembers the full path.
