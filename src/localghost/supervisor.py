@@ -377,6 +377,12 @@ def serve(spec: dict[str, object]) -> int:
             preexec_fn=_take_terminal,
         )
 
+    # Notes every signal, whichever handler deals with it. A machine going down
+    # tells the application too, which may quit before this process hears of it.
+    heard, note = os.pipe()
+    os.set_blocking(heard, False)
+    os.set_blocking(note, False)
+    signal.set_wakeup_fd(note, warn_on_full_buffer=False)
     message = None
     try:
         status = execute(
@@ -406,10 +412,11 @@ def serve(spec: dict[str, object]) -> int:
         sessions.discard_by_id(spec["session"])
     else:
         # Nobody saw how it ended, so the record stays to find its log by.
-        sessions.mark_ended(
-            spec["session"],
-            terminated=status in (-signal.SIGTERM, 128 + signal.SIGTERM),
-        )
+        try:
+            signals = os.read(heard, 65536)
+        except BlockingIOError:
+            signals = b""
+        sessions.mark_ended(spec["session"], terminated=signal.SIGTERM in signals)
     return status
 
 

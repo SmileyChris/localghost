@@ -348,8 +348,8 @@ def mark_detached(session_id: str, detached: bool) -> None:
 def mark_ended(session_id: str, *, terminated: bool = False) -> None:
     """Keep a finished run's record, with its log, once its route has gone.
 
-    `terminated`: by a signal, which is also how a shutdown ends it, so it may
-    be one to restore. One that ended by itself is not.
+    `terminated`: it was told to stop, as a machine going down does, so it may be
+    one to restore. One that ended by itself is not.
     """
     update(
         session_id,

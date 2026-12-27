@@ -14,7 +14,7 @@ import coverage
 import pytest
 from click.testing import CliRunner
 
-from localghost import attach, registry, runner, sessions, supervisor
+from localghost import attach, processes, registry, runner, sessions, supervisor
 from localghost import cli as cli_module
 from localghost.cli import cli
 
@@ -72,7 +72,7 @@ def supervised(tmp_path, monkeypatch):
     """Fork a supervisor for a plan, with Docker and the port check stubbed."""
     children = []
 
-    def start(plan=None, *, bridge_fails: bool = False) -> tuple[str, sessions.Session]:
+    def start(plan=None, *, teardown=lambda: None) -> tuple[str, sessions.Session]:
         plan = plan or _plan(tmp_path)
         path = str(tmp_path / f"{len(children)}.sock")
         log = tmp_path / "demo.log"
@@ -91,7 +91,7 @@ def supervised(tmp_path, monkeypatch):
             try:
                 os.setsid()
                 monkeypatch.setattr(runner, "start_bridge", lambda plan: None)
-                monkeypatch.setattr(runner, "stop_bridge", lambda plan: None)
+                monkeypatch.setattr(runner, "stop_bridge", lambda plan: teardown())
                 monkeypatch.setattr(runner.ports, "port_available", lambda port: True)
                 monkeypatch.setattr(runner.ports, "loopback_only", lambda *a: None)
                 monkeypatch.setattr(runner.ports, "listeners", lambda *a: [])
@@ -298,6 +298,24 @@ def test_an_application_ending_unattended_leaves_its_record_and_log(
     _eventually(ended)
     assert not sessions.alive(sessions.read(session.id))
     assert b"bye" in (tmp_path / "demo.log").read_bytes()
+
+
+@pytest.mark.parametrize("told", [False, True])
+def test_only_one_that_was_told_to_stop_can_be_restored(
+    supervised, tmp_path, monkeypatch, told
+) -> None:
+    # Told or not, it exits cleanly, as many servers do. The process that owns it
+    # hears of the shutdown only afterwards, while taking the bridge down.
+    path, session = supervised(
+        _plan(tmp_path, (sys.executable, "-c", "print('bye')")),
+        teardown=lambda: told and os.kill(os.getpid(), signal.SIGTERM),
+    )
+    _Connection(path).close()
+
+    _eventually(lambda: sessions.read(session.id).pid is None)
+    monkeypatch.setattr(processes, "boot_id", lambda: "the next boot")
+
+    assert [item.name for item in sessions.restorable()] == ["demo"] * told
 
 
 def test_a_start_failure_reaches_the_terminal_as_a_message(

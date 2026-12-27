@@ -384,9 +384,10 @@ command then exits with status 1.
 
 Some things stay as they are:
 
-- anything you stopped, or that had ended or crashed by itself, before the
-  restart;
-- an application that was running in a terminal; and
+- anything you stopped with localghost before the restart, or that had ended or
+  crashed by itself, as long as you had used localghost since, which is when it
+  notices;
+- an application still attached to a terminal; and
 - what an earlier restart took down and you didn't bring back before this one.
 
 A Compose project counts as running when every service the hub routes to is up.
