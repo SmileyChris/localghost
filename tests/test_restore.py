@@ -647,8 +647,11 @@ def test_what_runs_of_a_project_stays_on_record_if_the_rest_cannot_start(
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
-def _shared(*rows: tuple[str, bool]) -> list[store.Shared]:
-    return [store.Shared(f"shop-{name}-1", name, running) for name, running in rows]
+def _shared(*rows: tuple[str, bool], folder: str = "") -> list[store.Shared]:
+    return [
+        store.Shared(f"shop-{name}-1", name, running, folder=folder)
+        for name, running in rows
+    ]
 
 
 @pytest.mark.parametrize("running", [True, False])
@@ -677,7 +680,9 @@ def test_a_shared_container_of_a_removed_service_is_pointed_out(
     partial, monkeypatch
 ) -> None:
     folder = Path(partial["old"].cwd)
-    monkeypatch.setattr(store, "shared_containers", lambda _: _shared(("old", True)))
+    monkeypatch.setattr(
+        store, "shared_containers", lambda _: _shared(("old", True), folder=str(folder))
+    )
     monkeypatch.setattr(cli_module, "_check_kept_off_tailnet", lambda model: None)
     monkeypatch.setattr(cli_module, "stop_session", lambda _: pytest.fail("stopped"))
     (folder / ".localghost.toml").write_text("[run]\ntailnet = false\n")
@@ -708,19 +713,31 @@ def test_what_docker_is_restarting_counts_as_up(monkeypatch) -> None:
     ]
 
 
-def test_what_another_checkout_made_is_left_to_it(partial, monkeypatch) -> None:
-    """With no session of localghost's own to say whose the name is."""
+@pytest.mark.parametrize("where", ["here", "deploy", "another", ""])
+def test_removal_is_only_suggested_for_what_was_made_here(
+    partial, monkeypatch, where
+) -> None:
+    """COMPOSE_FILE can put the project's folder below the one it is run from."""
     mine = partial["old"].cwd
-    made = [("/another/shop", 0), (mine, 1)]
-    for folder, status in made:
-        monkeypatch.setattr(
-            store,
-            "shared_containers",
-            lambda _, folder=folder: [
-                store.Shared("shop-old-1", "old", True, folder=folder)
-            ],
-        )
-        assert _restart_shop().exit_code == status
+    folder = {"here": mine, "deploy": f"{mine}/deploy", "another": "/another/shop"}.get(
+        where, ""
+    )
+    monkeypatch.setattr(
+        store,
+        "shared_containers",
+        lambda _: [store.Shared("shop-old-1", "old", True, folder=folder)],
+    )
+
+    result = _restart_shop()
+
+    assert result.exit_code == 1
+    assert partial["ups"] == []
+    assert "shop-old-1 would stay shared with your tailnet" in result.output
+    if where == "here":
+        assert "remove with: docker rm --force shop-old-1" in result.output
+    else:
+        assert f"made from {folder or 'an unknown folder'}. " in result.output
+        assert "docker rm" not in result.output
 
 
 @pytest.mark.parametrize("up", [True, False])
@@ -729,7 +746,11 @@ def test_a_one_off_is_in_the_way_only_while_it_runs(partial, monkeypatch, up) ->
     monkeypatch.setattr(
         store,
         "shared_containers",
-        lambda _: [store.Shared("shop-api-run-1", "api", up, one_off=True)],
+        lambda _: [
+            store.Shared(
+                "shop-api-run-1", "api", up, one_off=True, folder=partial["old"].cwd
+            )
+        ],
     )
 
     result = _restart_shop()

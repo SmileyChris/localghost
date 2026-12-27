@@ -3317,17 +3317,16 @@ def _check_none_left_shared(
     A container keeps the labels it was made with. `up` replaces one that has
     changed, except when completing a `partial` project, which leaves every one
     as it is; and it never touches one whose service has left the Compose file,
-    or that `docker compose run` made. Such a one is only `folder`'s to remove if
-    it was made there: another checkout can use the same project name.
+    or that `docker compose run` made. Removing such a one is only suggested if it
+    was surely made from `folder`: another checkout can use the same project name.
     """
     services = model.get("services") or {}
     wanted = services_on_tailnet(model)
     left = session_records.shared_containers(project)
     strays = [
-        item.name
+        item
         for item in left
         if item.up
-        and (not item.folder or Path(item.folder).resolve() == folder.resolve())
         and (
             item.service not in services
             or item.one_off
@@ -3335,10 +3334,23 @@ def _check_none_left_shared(
         )
     ]
     if strays:
+        names = [item.name for item in strays]
+        elsewhere = sorted(
+            {
+                item.folder or "an unknown folder"
+                for item in strays
+                if not item.folder or Path(item.folder).resolve() != folder.resolve()
+            }
+        )
+        fix = (
+            f"made from {' and '.join(elsewhere)}. Remove what you don't need there, "
+            "or run this copy under another name with --name"
+            if elsewhere
+            else f"remove with: docker rm --force {' '.join(names)}"
+        )
         raise click.ClickException(
-            f"{' and '.join(strays)} would stay shared with your tailnet, as starting "
-            f"{project} replaces only the containers of its Compose file; remove with: "
-            f"docker rm --force {' '.join(strays)}"
+            f"{' and '.join(names)} would stay shared with your tailnet, as starting "
+            f"{project} replaces only the containers of its Compose file; {fix}"
         )
     kept = {
         item.service for item in left if item.service in services and not item.one_off
