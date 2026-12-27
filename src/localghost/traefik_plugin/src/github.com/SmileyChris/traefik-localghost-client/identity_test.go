@@ -2,6 +2,7 @@ package traefik_localghost_client
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -216,5 +217,36 @@ func TestAnIPv6TailnetDeviceIsLookedUp(t *testing.T) {
 	identityOf(t, config, "[fd7a:115c:a1e0::1]:5000", nil)
 	if calls.Load() != 1 {
 		t.Fatalf("gateway asked %d times, want once for the IPv6 peer", calls.Load())
+	}
+}
+
+func TestAFailedLookupKeepsTheGatewaysLastAddress(t *testing.T) {
+	now := time.Unix(1000, 0)
+	var failure error
+	calls := 0
+	i := newIdentities("http://tailscale-gateway:41824/whois")
+	i.now = func() time.Time { return now }
+	i.resolve = func(string) ([]net.IP, error) {
+		calls++
+		if failure != nil {
+			return nil, failure
+		}
+		return []net.IP{net.ParseIP("172.19.0.3")}, nil
+	}
+	gateway := net.ParseIP("172.19.0.3")
+	if !i.isGateway(gateway) {
+		t.Fatal("the gateway was not recognised")
+	}
+	now = now.Add(identityTTL)
+	failure = errors.New("no such host")
+	if !i.isGateway(gateway) || !i.isGateway(gateway) {
+		t.Fatal("a failed lookup made the gateway a stranger")
+	}
+	if calls != 2 {
+		t.Fatalf("looked up %d times, want 2", calls)
+	}
+	now, failure = now.Add(gatewayRetry), nil
+	if !i.isGateway(gateway) || calls != 3 {
+		t.Fatalf("the lookup was not repeated after %s", gatewayRetry)
 	}
 }

@@ -23,6 +23,9 @@ const (
 // already refused by Tailscale itself once the device or its access is gone.
 const identityTTL = 30 * time.Second
 
+// gatewayRetry is how soon a failed lookup of the gateway's address is repeated.
+const gatewayRetry = time.Second
+
 // identity is the gateway's answer for one tailnet address; a nil answer is
 // a cached miss.
 type identity struct {
@@ -48,6 +51,7 @@ type identities struct {
 	gatewayHost string
 	client      *http.Client
 	now         func() time.Time
+	resolve     func(string) ([]net.IP, error)
 	mu          sync.Mutex
 	cache       map[string]cachedIdentity
 	gateway     []net.IP
@@ -59,6 +63,7 @@ func newIdentities(whoisURL string) *identities {
 		whoisURL: whoisURL,
 		client:   &http.Client{Timeout: 2 * time.Second},
 		now:      time.Now,
+		resolve:  net.LookupIP,
 		cache:    map[string]cachedIdentity{},
 	}
 	if parsed, err := url.Parse(whoisURL); err == nil {
@@ -80,9 +85,19 @@ func (i *identities) isGateway(ip net.IP) bool {
 	stale := !now.Before(i.gatewayTil)
 	i.mu.Unlock()
 	if stale {
-		addresses, _ = net.LookupIP(i.gatewayHost)
+		found, err := i.resolve(i.gatewayHost)
 		i.mu.Lock()
-		i.gateway, i.gatewayTil = addresses, now.Add(identityTTL)
+		if err == nil {
+			// Two statements on purpose. Traefik interprets this file, and its
+			// interpreter drops the slice when both are assigned in one.
+			i.gateway = found
+			i.gatewayTil = now.Add(identityTTL)
+		} else {
+			// One failed lookup must not make the gateway a stranger: keep the
+			// address it had and ask again shortly.
+			i.gatewayTil = now.Add(gatewayRetry)
+		}
+		addresses = i.gateway
 		i.mu.Unlock()
 	}
 	for _, address := range addresses {

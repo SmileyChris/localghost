@@ -75,7 +75,8 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 		// applications then see Docker's address, as they would without us.
 		fmt.Fprintf(os.Stdout, "localghost client: leaving client addresses alone: %v\n", err)
 	} else {
-		c.gateway, c.networks = gateway, networks
+		c.gateway = gateway
+		c.networks = networks
 	}
 	if config.WhoisURL != "" {
 		c.identities = newIdentities(config.WhoisURL)
