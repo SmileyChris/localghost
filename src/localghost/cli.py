@@ -48,8 +48,8 @@ from .attach import (
 from .compose import (
     TAILNET_LABEL,
     hostname_on_tailnet,
-    hostnames_on_tailnet,
     resolve_compose,
+    routed_hostnames,
     routed_services,
     routing_problem,
     services_on_tailnet,
@@ -2655,6 +2655,7 @@ def _run(
         plan,
         plan.working_directory or resolved.cwd,
         public_origin=_proxy_origin(plan.name),
+        tailnet_origin=_tailnet_origin(plan.name, plan.tailnet),
     )
     if django_warnings:
         warning("Django settings", django_warnings)
@@ -3389,7 +3390,10 @@ def _run_compose(
         command.append("--no-recreate")
     if detach:
         command.append("--detach")
-    environment = application_environment(hostnames_on_tailnet(model))
+    environment = application_environment(
+        routed_hostnames(model),
+        routed_hostnames(model, services_on_tailnet(model)),
+    )
     detachable = not detach and detach_key_available()
     # A foreground stack is recorded for as long as `up` holds the terminal.
     foreground = (

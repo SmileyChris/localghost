@@ -25,6 +25,10 @@ uses [Semantic Versioning](https://semver.org/).
 - `tailnet = false` in `.localghost.toml` keeps an application off the tailnet
   while the hub is shared. For a Compose service it is the label
   `io.localghost.tailnet=false`, which `save` writes when the setting is there.
+- `run` sets `LOCALGHOST_HOSTS` to every name an application is served at, such as
+  `shop.localhost,shop.wrk`, for its settings to read. A Compose service gets it
+  by listing it in `environment:` with no value.
+- `run` warns when a Django project's settings leave out its tailnet name.
 - Vite 6.1 and later answers at an application's tailnet name, where it said
   "This host is not allowed". A Compose service needs
   `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:` in its `environment:` once, and

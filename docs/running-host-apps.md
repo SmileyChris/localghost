@@ -726,4 +726,6 @@ the run warns and continues with the host's ports, so a shared
   [Loopback-bound servers](#loopback-bound-servers)).
 - The bridge container uses the pinned `caddy:2.11.4-alpine` image.
 - Django's `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` may need updating for the
-  `.localhost` hostname — localghost warns about missing values when possible.
+  `.localhost` and tailnet hostnames — localghost warns about missing values when
+  possible, and passes the names in
+  [`LOCALGHOST_HOSTS`](integrating-applications.md#the-names-an-application-has).

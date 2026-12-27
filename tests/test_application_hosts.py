@@ -1,4 +1,4 @@
-"""Vite is told of an application's tailnet name, so it answers there."""
+"""Applications are told the names they are served at, Vite in its own way."""
 
 import json
 import sys
@@ -9,8 +9,13 @@ from click.testing import CliRunner
 
 from localghost import runner, tailscale
 from localghost.cli import cli
-from localghost.compose import hostnames_on_tailnet, vite_services_without
+from localghost.compose import (
+    routed_hostnames,
+    services_on_tailnet,
+    vite_services_without,
+)
 from localghost.tailscale import (
+    HOSTS,
     VITE_ALLOWED_HOSTS,
     TailscaleError,
     TailscaleState,
@@ -60,14 +65,14 @@ def _public_hosting() -> None:
 def test_names_under_a_private_suffix_are_allowed_as_one_value(hosting) -> None:
     # Vite before 8.1 doesn't split the variable, so one has to cover them all.
     assert _plan().environment()[VITE_ALLOWED_HOSTS] == ".tail1234"
-    environment = application_environment(["shop", "admin"])
+    environment = application_environment(*[["shop", "admin"]] * 2)
     assert environment[VITE_ALLOWED_HOSTS] == ".tail1234"
 
 
 def test_only_its_own_names_are_allowed_under_a_public_suffix() -> None:
     _public_hosting()
     assert _plan().environment()[VITE_ALLOWED_HOSTS] == "shop.dev"
-    environment = application_environment(["shop", "admin"])
+    environment = application_environment(*[["shop", "admin"]] * 2)
     assert environment[VITE_ALLOWED_HOSTS] == "shop.dev,admin.dev"
 
 
@@ -89,7 +94,20 @@ def test_unreadable_hosting_state_does_not_stop_an_application(monkeypatch) -> N
         raise TailscaleError("invalid saved Tailscale state")
 
     monkeypatch.setattr(tailscale, "load_state", broken)
-    assert VITE_ALLOWED_HOSTS not in application_environment(["shop"])
+    environment = application_environment(["shop"], ["shop"])
+    assert environment[HOSTS] == "shop.localhost"
+    assert VITE_ALLOWED_HOSTS not in environment
+
+
+def test_an_application_is_told_every_name_it_has(hosting, monkeypatch) -> None:
+    # Such as from a terminal that another application opened.
+    monkeypatch.setenv(HOSTS, "other.localhost")
+    assert _plan().environment()[HOSTS] == "shop.localhost,shop.tail1234"
+    assert _plan(tailnet=False).environment()[HOSTS] == "shop.localhost"
+
+
+def test_the_local_name_is_given_without_tailnet_hosting() -> None:
+    assert _plan().environment()[HOSTS] == "shop.localhost"
 
 
 # --- each way of starting
@@ -123,7 +141,8 @@ def test_compose_receives_it(hosting, monkeypatch, tmp_path, detach) -> None:
 
     def run(command, **kwargs):
         if "up" in command:
-            started.append(kwargs["env"][VITE_ALLOWED_HOSTS])
+            env = kwargs["env"]
+            started.append((env[VITE_ALLOWED_HOSTS], env[HOSTS]))
         output = json.dumps(model) if "config" in command else ""
         return CompletedProcess(command, 0, output, "")
 
@@ -132,7 +151,8 @@ def test_compose_receives_it(hosting, monkeypatch, tmp_path, detach) -> None:
     result = CliRunner().invoke(cli, [*arguments, *(["--detach"] if detach else [])])
 
     assert result.exit_code == 0, result.output
-    assert started == [".tail1234"]
+    names = "shop.localhost,api.shop.localhost,shop.tail1234,api.shop.tail1234"
+    assert started == [(".tail1234", names)]
     # The container won't see it until its service asks for it.
     assert "Vite may refuse the tailnet name" in result.output
     assert "'app'" in result.output
@@ -142,12 +162,13 @@ def test_compose_receives_it(hosting, monkeypatch, tmp_path, detach) -> None:
 # --- reading a Compose project
 
 
-def test_only_shared_services_names_are_allowed() -> None:
+def test_which_names_a_compose_project_has() -> None:
     model = _model(
         app=_service("Shop.localhost"),
         admin=_service("admin.localhost", labels={"io.localghost.tailnet": "false"}),
     )
-    assert hostnames_on_tailnet(model) == ["shop"]
+    assert routed_hostnames(model) == ["shop", "admin"]
+    assert routed_hostnames(model, services_on_tailnet(model)) == ["shop"]
 
 
 @pytest.mark.parametrize(

@@ -1071,7 +1071,7 @@ def test_run_uses_effective_origin_for_django_warning_and_preserves_status(
     monkeypatch.setattr("localghost.cli.find_route_collision", lambda name: None)
     monkeypatch.setattr("localghost.cli._https_configured", lambda: True)
 
-    def settings_warnings(plan, cwd, *, public_origin):
+    def settings_warnings(plan, cwd, *, public_origin, tailnet_origin):
         recorded["origin"] = public_origin
         return ["Django origin needs updating"]
 

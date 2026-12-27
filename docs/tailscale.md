@@ -239,6 +239,11 @@ teammate without a sign-in of its own. See
 [Tailnet identity](integrating-applications.md#tailnet-identity) for the
 values, tagged devices, and what to trust.
 
+An application that checks host names has to allow its tailnet one.
+`localghost run` passes every name it has in
+[`LOCALGHOST_HOSTS`](integrating-applications.md#the-names-an-application-has)
+for its settings to read, and warns if a Django project's leave one out.
+
 ### Vite
 
 Vite refuses host names it wasn't told about, with `403` and "This host is not

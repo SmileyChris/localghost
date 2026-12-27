@@ -33,9 +33,12 @@ CSRF_TRUSTED_ORIGINS = ["http://*.localhost", "https://*.localhost"]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 ```
 
-Vite allows `.localhost`. If it refuses the tailnet name, run
-`{localghost} restart NAME --detach`. In Compose, first add `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:` to the
-service's `environment:`, with no value.
+`run` sets `LOCALGHOST_HOSTS` to all the app's names, such as
+`NAME.localhost,NAME.wrk` on a shared hub, for settings to add to those lists.
+Vite allows `.localhost`; `run` passes it the tailnet name in
+`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`. In Compose, a service only gets either
+one if its `environment:` lists it, with no value. After a change, run
+`{localghost} restart NAME --detach`.
 
 If browsing works but forms return 403, `CSRF_TRUSTED_ORIGINS` is missing.
 

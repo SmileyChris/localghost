@@ -75,7 +75,8 @@ class RunPlan:
         return (*isolation(self.port, self.app_port), *self.command)
 
     def environment(self) -> dict[str, str]:
-        return application_environment(() if self.tailnet is False else (self.name,))
+        names = [self.name]
+        return application_environment(names, [] if self.tailnet is False else names)
 
 
 SUPPORTED_TYPES = (
@@ -1172,7 +1173,11 @@ def _unreachable_message(plan: RunPlan, found: ports.Listener) -> str:
 
 
 def django_settings_warnings(
-    plan: RunPlan, cwd: Path, *, public_origin: str | None = None
+    plan: RunPlan,
+    cwd: Path,
+    *,
+    public_origin: str | None = None,
+    tailnet_origin: str | None = None,
 ) -> list[str]:
     """Return advisory warnings from Django's loaded settings, if available."""
     if plan.type != "django":
@@ -1189,7 +1194,12 @@ def django_settings_warnings(
     ]
     try:
         result = subprocess.run(
-            command, cwd=cwd, check=False, capture_output=True, text=True
+            command,
+            cwd=cwd,
+            env=plan.environment(),
+            check=False,
+            capture_output=True,
+            text=True,
         )
     except OSError:
         return []
@@ -1202,20 +1212,25 @@ def django_settings_warnings(
     except (IndexError, KeyError, TypeError, json.JSONDecodeError):
         return []
     host = f"{plan.name}.localhost"
+    served = [(host, public_origin or f"http://{host}")]
+    if tailnet_origin:
+        served.append((tailnet_origin.split("://", 1)[1], tailnet_origin))
     warnings = []
-    if not isinstance(allowed_hosts, list) or not _host_is_allowed(host, allowed_hosts):
-        warnings.append(
-            f"Django ALLOWED_HOSTS does not include '{host}'; add it before "
-            "opening the public URL."
-        )
-    origin = public_origin or f"http://{host}"
-    if not isinstance(csrf_origins, list) or not _origin_is_trusted(
-        origin, csrf_origins
-    ):
-        warnings.append(
-            f"Django CSRF_TRUSTED_ORIGINS does not include '{origin}'; add it "
-            "if CSRF-protected requests use this origin."
-        )
+    for host, origin in served:
+        if not isinstance(allowed_hosts, list) or not _host_is_allowed(
+            host, allowed_hosts
+        ):
+            warnings.append(
+                f"Django ALLOWED_HOSTS does not include '{host}'; add it before "
+                "opening the public URL."
+            )
+        if not isinstance(csrf_origins, list) or not _origin_is_trusted(
+            origin, csrf_origins
+        ):
+            warnings.append(
+                f"Django CSRF_TRUSTED_ORIGINS does not include '{origin}'; add it "
+                "if CSRF-protected requests use this origin."
+            )
     return warnings
 
 

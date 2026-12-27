@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -106,13 +107,15 @@ def services_on_tailnet(model: dict[str, Any]) -> list[str]:
     ]
 
 
-def hostnames_on_tailnet(model: dict[str, Any]) -> list[str]:
-    """The `.localhost` names those services are routed at, without the suffix."""
+def routed_hostnames(
+    model: dict[str, Any], services: Iterable[str] | None = None
+) -> list[str]:
+    """The `.localhost` names services are routed at, without the suffix."""
     routed = _routed_labels(model)
     return list(
         dict.fromkeys(
             hostname
-            for service in services_on_tailnet(model)
+            for service in (routed if services is None else services)
             for key, value in routed[service].items()
             if key.endswith(".rule")
             for hostname in re.findall(r"`([a-z0-9.-]+)\.localhost`", value.lower())

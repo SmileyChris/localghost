@@ -122,6 +122,30 @@ def test_django_settings_preflight_uses_effective_public_origin(
     ]
 
 
+def test_django_settings_preflight_covers_the_tailnet_name(monkeypatch, tmp_path):
+    plan = runner.RunPlan("demo", "django", ("python", "runserver", "0"), 1, "p", "")
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(kwargs["env"])
+        payload = {
+            "allowed_hosts": [".localhost"],
+            "csrf_trusted_origins": ["http://*.localhost"],
+        }
+        return CompletedProcess(command, 0, json.dumps(payload), "")
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    warnings = runner.django_settings_warnings(
+        plan, tmp_path, tailnet_origin="https://demo.wrk"
+    )
+
+    assert ["'demo.wrk'" in warnings[0], "'https://demo.wrk'" in warnings[1]] == [
+        True, True,
+    ]  # fmt: skip
+    # Settings that read the variable have to see it here too.
+    assert seen["LOCALGHOST_HOSTS"] == "demo.localhost"
+
+
 def test_django_settings_preflight_ignores_unavailable_settings(monkeypatch, tmp_path):
     plan = runner.RunPlan(
         "demo", "django", ("python", "manage.py", "runserver", "0"), 8000, "p", ""

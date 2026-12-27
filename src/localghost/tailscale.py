@@ -95,34 +95,39 @@ def load_state() -> TailscaleState | None:
         raise TailscaleError(f"invalid saved Tailscale state in {path}: {exc}") from exc
 
 
+# Every name an application is served at, for its own settings to read.
+HOSTS = "LOCALGHOST_HOSTS"
 # Vite 6.1 and later adds this to the hosts a project allows.
 VITE_ALLOWED_HOSTS = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
 
 
-def application_environment(hostnames: Iterable[str]) -> dict[str, str]:
-    """This process's environment, with Vite told of the tailnet names.
+def application_environment(
+    hostnames: Iterable[str], shared: Iterable[str]
+) -> dict[str, str]:
+    """This process's environment, with the names an application is served at.
 
-    Vite answers `.localhost` names but refuses any other it wasn't given.
-    `hostnames` are the application's, without their suffix. A value already
-    set is left alone: before 8.1 Vite reads it as one host, commas and all.
+    `hostnames` are without their suffix, and `shared` are those that tailnet
+    hosting would share. Vite answers `.localhost` names but refuses any other
+    it wasn't given. A value already set for it is left alone: before 8.1 it
+    reads that as one host, commas and all.
     """
     environment = os.environ.copy()
-    names = list(hostnames)
-    if not names or environment.get(VITE_ALLOWED_HOSTS):
-        return environment
     try:
         state = load_state()
     except TailscaleError:
-        return environment
-    if state is None:
-        return environment
-    if suffix_is_public(state.suffix):
-        # Anyone could own a name under it, so allow no more than is routed.
-        allowed = ",".join(f"{name}.{state.suffix}" for name in names)
-    else:
-        # One value for every name, so that any Vite can read it.
-        allowed = f".{state.suffix}"
-    environment[VITE_ALLOWED_HOSTS] = allowed
+        state = None
+    on_tailnet = [f"{name}.{state.suffix}" for name in shared] if state else []
+    environment[HOSTS] = ",".join(
+        [*(f"{name}.localhost" for name in hostnames), *on_tailnet]
+    )
+    if on_tailnet and not environment.get(VITE_ALLOWED_HOSTS):
+        environment[VITE_ALLOWED_HOSTS] = (
+            # Anyone could own a name under it, so allow no more than is routed.
+            ",".join(on_tailnet)
+            if suffix_is_public(state.suffix)
+            # One value for every name, so that any Vite can read it.
+            else f".{state.suffix}"
+        )
     return environment
 
 

@@ -165,6 +165,22 @@ Traefik routing does not bypass application security checks. Configure generated
 hostnames in trusted-host, origin, CORS, callback URL, and cookie settings as
 required by the framework.
 
+### The names an application has
+
+`localghost run` sets `LOCALGHOST_HOSTS` to every name the application is served
+at, separated by commas: `shop.localhost`, or `shop.localhost,shop.wrk` while the
+hub is [shared with a tailnet](tailscale.md) as `wrk`. Development settings can
+read it instead of repeating a name that differs between checkouts and machines.
+It is unset when the application is started any other way, so give it a default.
+
+A container only sees the variables its service lists, so add it there with no
+value. It then holds the names of all the project's routed services:
+
+```yaml
+    environment:
+      LOCALGHOST_HOSTS:
+```
+
 ### Django
 
 Routing through the hub has three separate consequences for a Django
@@ -206,6 +222,15 @@ request until Django is told to trust the forwarded scheme. The hub sets
 and `request.build_absolute_uri()` generates `http://` links inside an HTTPS
 page. Only ever set this where a proxy always overwrites the header, as the
 hub does — an application reachable directly can be handed a forged one.
+
+On a shared hub, the tailnet name needs allowing too. Take it from
+[`LOCALGHOST_HOSTS`](#the-names-an-application-has):
+
+```python
+hosts = [host for host in os.environ.get("LOCALGHOST_HOSTS", "").split(",") if host]
+ALLOWED_HOSTS += hosts
+CSRF_TRUSTED_ORIGINS += [f"{s}://{host}" for host in hosts for s in ("http", "https")]
+```
 
 When the hub uses a non-default port, the browser's origin includes it, and a
 wildcard entry without a port will not match it:
