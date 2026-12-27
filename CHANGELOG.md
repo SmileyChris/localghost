@@ -5,6 +5,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `localghost guide` prints a short offline guide for AI agents: the workflow,
+  the rules, and an `AGENTS.md` snippet that points future agents at it.
+  `localghost guide TOPIC` covers `run`, `save`, `compose`, `forward` and
+  `troubleshoot`. `localghost --help` mentions it.
+
 ## [4.9.0] - 2026-12-09
 
 ### Fixed

@@ -25,7 +25,7 @@ from typing import NoReturn
 
 import click
 
-from . import forwarder, forwards, picker, registry, scope, statusbar, terminal
+from . import forwarder, forwards, guide, picker, registry, scope, statusbar, terminal
 from . import sessions as session_records
 from .attach import (
     Outcome,
@@ -202,7 +202,10 @@ class ResolvedApplication:
     explicit_run_settings: bool
 
 
-@click.group(invoke_without_command=True)
+@click.group(
+    invoke_without_command=True,
+    epilog=f"AI agents: run '{COMMAND} guide' first.",
+)
 @click.version_option(package_name="localghost", message="%(version)s")
 @click.pass_context
 def cli(ctx: click.Context) -> None:
@@ -224,6 +227,16 @@ def status(as_json: bool) -> None:
     if not as_json:
         title()
     _proxy_status(as_json)
+
+
+@cli.command("guide")
+@click.argument("topic", required=False, type=click.Choice(tuple(guide.TOPICS)))
+def show_guide(topic: str | None) -> None:
+    """Print a short guide to using localghost, written for AI agents.
+
+    Without TOPIC, print the workflow, the rules and the list of topics.
+    """
+    click.echo(guide.render(topic or "overview"), nl=False)
 
 
 RECENT_PROJECTS = 5

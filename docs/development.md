@@ -20,6 +20,11 @@ needs none of it; start at the [home page](index.md) instead.
   updates. The pinned Caddy host-bridge image lives in `generator.py`, so review
   it explicitly during dependency maintenance.
 
+- `src/localghost/guide_cards/` holds the text of `localghost guide`, written for
+  AI agents. Update the matching card when behavior changes. Tests check that
+  the commands and options in the cards exist and that each card stays short,
+  but not that the prose is right.
+
 The hub Compose file must not gain application-specific mounts, state, or
 configuration files. Consumers rely on the fixed `localghost` project and
 `localghost` network names.

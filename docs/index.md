@@ -44,6 +44,23 @@ uvx localghost forward api 5173   # http://api.localhost -> this host's port 517
 Localghost only routes to the port; it never starts or stops the server. See
 [Forwarding a running server](running-host-apps.md#forwarding-a-running-server).
 
+## Using localghost with AI agents
+
+`localghost guide` prints a short guide written for coding agents. It is built
+into the command, so it works offline and matches the installed version:
+
+```sh
+uvx localghost guide                # the workflow, the rules, and the topics
+uvx localghost guide troubleshoot   # also: run, save, compose, forward
+```
+
+Add this to a project's `AGENTS.md` or `CLAUDE.md` so agents know to use it:
+
+```md
+Run this app with `uvx localghost run --detach` instead of starting its server
+directly. Read `uvx localghost guide` first.
+```
+
 ## Optional extras
 
 HTTP is always available. For trusted HTTPS, install `mkcert` and run:

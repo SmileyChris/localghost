@@ -43,5 +43,6 @@ at a scratch directory to leave your own trust configuration alone, or set
 `LOCALGHOST_ACCEPT_CA_RESET=1` to accept the reset.
 
 Treat changes to fixed names, hostnames, labels, or lifecycle commands as
-potentially breaking and update compatibility docs and tests. Follow
+potentially breaking and update compatibility docs and tests. Update
+`src/localghost/guide_cards/` too: agents rely on `localghost guide`. Follow
 `docs/development.md` for releases.

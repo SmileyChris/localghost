@@ -91,6 +91,17 @@ uvx localghost forward api 5173  # http://api.localhost now reaches it
 Localghost routes to the port and never starts or stops the server; Ctrl+C
 removes the route only. Add `--detach` to leave the forward in the background.
 
+## Using localghost with AI agents
+
+`localghost guide` prints a short offline guide written for coding agents: the
+workflow, the rules, and a list of topics such as `localghost guide compose`.
+Add this to a project's `AGENTS.md` or `CLAUDE.md` so agents use it:
+
+```md
+Run this app with `uvx localghost run --detach` instead of starting its server
+directly. Read `uvx localghost guide` first.
+```
+
 ## Documentation
 
 Start at the [documentation home](docs/index.md), or jump straight in:
