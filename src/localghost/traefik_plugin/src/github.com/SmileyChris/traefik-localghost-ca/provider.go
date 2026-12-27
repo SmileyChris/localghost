@@ -248,33 +248,11 @@ func (p *Provider) publish(ctx context.Context, cfgChan chan<- json.Marshaler) {
 	}
 
 	if !p.httpOnly {
-		if err := p.ensureBaseline(true); err != nil {
-			fmt.Fprintf(os.Stderr, "localghostCA[%s]: baseline renewal failed: %v; retaining last snapshot\n", p.name, err)
-			p.mu.Unlock()
-			return
+		// Without new certificates the routers still go out, with the last
+		// ones: a container just kept off the tailnet must not stay on it.
+		if err := p.refreshCertificates(containers); err != nil {
+			fmt.Fprintf(os.Stderr, "localghostCA[%s]: %v; retaining last certificates\n", p.name, err)
 		}
-		desired, err := p.desiredSpecs(containers)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "localghostCA[%s]: discovery rejected: %v; retaining last snapshot\n", p.name, err)
-			p.mu.Unlock()
-			return
-		}
-		newActive := make(map[string]*projectCert, len(desired))
-		for _, spec := range desired {
-			cert, err := p.ensureSpec(spec, true)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "localghostCA[%s]: certificate update failed for %s %q: %v; retaining last snapshot\n", p.name, spec.kind, spec.name, err)
-				p.mu.Unlock()
-				return
-			}
-			newActive[spec.key] = cert
-		}
-		for key := range p.activeCerts {
-			if _, ok := newActive[key]; !ok {
-				fmt.Fprintf(os.Stderr, "localghostCA[%s]: removed %s from active snapshot\n", p.name, key)
-			}
-		}
-		p.activeCerts = newActive
 	}
 	payload := &tlsPayload{certs: p.buildSnapshot(), routers: p.mirroredRouters(containers)}
 	snapshot, err := payload.MarshalJSON()
@@ -298,6 +276,33 @@ func (p *Provider) publish(ctx context.Context, cfgChan chan<- json.Marshaler) {
 	// panics in Yaegi v0.16.1. Keep the send outside p.mu and check
 	// cancellation immediately before it.
 	cfgChan <- payload
+}
+
+// refreshCertificates makes the active certificates match the containers, or
+// leaves them as they were.
+func (p *Provider) refreshCertificates(containers []ContainerInfo) error {
+	if err := p.ensureBaseline(true); err != nil {
+		return fmt.Errorf("baseline renewal failed: %w", err)
+	}
+	desired, err := p.desiredSpecs(containers)
+	if err != nil {
+		return fmt.Errorf("discovery rejected: %w", err)
+	}
+	newActive := make(map[string]*projectCert, len(desired))
+	for _, spec := range desired {
+		cert, err := p.ensureSpec(spec, true)
+		if err != nil {
+			return fmt.Errorf("certificate update failed for %s %q: %w", spec.kind, spec.name, err)
+		}
+		newActive[spec.key] = cert
+	}
+	for key := range p.activeCerts {
+		if _, ok := newActive[key]; !ok {
+			fmt.Fprintf(os.Stderr, "localghostCA[%s]: removed %s from active snapshot\n", p.name, key)
+		}
+	}
+	p.activeCerts = newActive
+	return nil
 }
 
 func (p *Provider) desiredSpecs(containers []ContainerInfo) ([]certSpec, error) {
@@ -650,6 +655,7 @@ func (p *Provider) mirroredRouters(containers []ContainerInfo) map[string]flatRo
 	}
 	result := make(map[string]flatRouter)
 	collided := make(map[string]bool)
+	keptRouters, keptServices := keptNames(containers)
 	for _, container := range containers {
 		if keptOffTailnet(container.Labels) {
 			continue
@@ -673,6 +679,11 @@ func (p *Provider) mirroredRouters(containers []ContainerInfo) map[string]flatRo
 				continue
 			}
 			service = qualifyReference(service)
+			// Traefik balances one service over every container that names it.
+			if keptRouters[name] || keptServices[service] {
+				collided[name] = true
+				continue
+			}
 			middlewares := splitLabel(container.Labels[base+"middlewares"])
 			for index := range middlewares {
 				middlewares[index] = qualifyReference(middlewares[index])
@@ -698,7 +709,7 @@ func (p *Provider) mirroredRouters(containers []ContainerInfo) map[string]flatRo
 	}
 	for name := range collided {
 		delete(result, name)
-		fmt.Fprintf(os.Stderr, "localghostCA[%s]: router %s is defined by multiple containers with different settings and cannot be mirrored\n", p.name, name)
+		fmt.Fprintf(os.Stderr, "localghostCA[%s]: router %s is defined by multiple containers with different settings, or shares a name with one kept off the tailnet, and cannot be mirrored\n", p.name, name)
 	}
 	return result
 }
@@ -715,6 +726,30 @@ func keptOffTailnet(labels map[string]string) bool {
 	}
 	value = strings.ToLower(strings.TrimSpace(value))
 	return value != "true" && value != "1"
+}
+
+// keptNames returns the router names and qualified service names used by
+// containers kept off the tailnet.
+func keptNames(containers []ContainerInfo) (map[string]bool, map[string]bool) {
+	routers := make(map[string]bool)
+	services := make(map[string]bool)
+	for _, container := range containers {
+		if !keptOffTailnet(container.Labels) {
+			continue
+		}
+		for key, value := range container.Labels {
+			if rest := strings.TrimPrefix(key, "traefik.http.routers."); rest != key {
+				routers[strings.SplitN(rest, ".", 2)[0]] = true
+				if strings.HasSuffix(key, ".service") {
+					services[qualifyReference(value)] = true
+				}
+			}
+			if rest := strings.TrimPrefix(key, "traefik.http.services."); rest != key {
+				services[qualifyReference(strings.SplitN(rest, ".", 2)[0])] = true
+			}
+		}
+	}
+	return routers, services
 }
 
 func splitLabel(value string) []string {

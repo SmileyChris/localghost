@@ -1,6 +1,7 @@
 """`tailnet = false`: an application that stays on this machine."""
 
 import json
+import os
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -9,11 +10,12 @@ import pytest
 from click.testing import CliRunner
 
 from localghost import cli as cli_module
-from localghost import supervisor
+from localghost import registry, sessions, supervisor
 from localghost.cli import cli
 from localghost.compose import hostname_on_tailnet, services_on_tailnet
 from localghost.config import RunConfig, load_config, render_run_config
 from localghost.runner import build_plan
+from localghost.sessions import create
 from localghost.tailscale import TailscaleState
 
 LABEL = "io.localghost.tailnet=false"
@@ -173,7 +175,7 @@ def stack(tmp_path, monkeypatch):
 
     def use(model: dict[str, object]) -> Path:
         monkeypatch.setattr(
-            cli_module, "resolve_compose", lambda files, cwd=None: model
+            cli_module, "resolve_compose", lambda files, cwd=None, project=None: model
         )
         return project
 
@@ -188,7 +190,107 @@ def test_a_project_nothing_keeps_off_the_tailnet_is_refused(stack) -> None:
 
     assert result.exit_code == 1
     assert "nothing keeps 'web' and 'api' off the tailnet" in result.output
-    assert "localghost save --extend" in result.output
+    assert "add the label io.localghost.tailnet=false to each" in result.output
+    # It only labels the one service it routes, so it would not be enough.
+    assert "localghost save" not in result.output
+
+
+def test_one_unlabelled_service_can_be_labelled_by_save(stack) -> None:
+    project = stack(_model(web=_routed("diary.localhost")))
+    (project / ".localghost.toml").write_text("[run]\ntailnet = false\n")
+
+    result = CliRunner().invoke(cli, ["run", "--dry-run"])
+
+    assert "localghost save --service web --extend" in result.output
+
+
+def test_the_url_follows_the_project_run_uses_not_composes_own(
+    stack, monkeypatch
+) -> None:
+    project = stack({})
+    (project / ".localghost.toml").write_text('[run]\nname = "d"\n')
+
+    def resolve(files, *, cwd=None, project=None):
+        name = project or "diary"
+        web = _routed(f"{name}.localhost", **KEPT)
+        return {**_model(web=web, api=_routed(f"api.{name}.localhost")), "name": name}
+
+    monkeypatch.setattr(cli_module, "resolve_compose", resolve)
+
+    result = CliRunner().invoke(cli, ["run", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "Using Compose project d" in result.output
+    assert "tail1234" not in result.output
+
+
+def test_restart_checks_a_project_before_stopping_it(stack, monkeypatch) -> None:
+    project = stack(_model(web=_routed("diary.localhost")))
+    registry.record("diary", project, "compose", detached=True)
+    create(
+        mode="compose", name="diary", port=0, cwd=project, command=(), log=None,
+        pid=None, project="diary",
+    )  # fmt: skip
+    monkeypatch.setattr(sessions, "alive", lambda session: True)
+    stopped = []
+    monkeypatch.setattr(cli_module, "stop_session", stopped.append)
+    (project / ".localghost.toml").write_text("[run]\ntailnet = false\n")
+
+    result = CliRunner().invoke(cli, ["restart", "diary", "--detach"])
+
+    assert result.exit_code == 1
+    assert "off the tailnet" in result.output
+    assert stopped == []
+
+
+def test_run_says_when_the_running_copy_is_still_shared(diary) -> None:
+    def running(**options):
+        return build_plan(diary, None, "html", None, (), **options).bridge_yaml
+
+    session = create(
+        mode="host", name="diary", port=8080, cwd=diary, command=(), log=None,
+        pid=os.getpid(), bridge_yaml=running(),
+    )  # fmt: skip
+    (diary / ".localghost.toml").write_text("[run]\ntailnet = false\n")
+
+    before = CliRunner().invoke(cli, ["run", "--detach"])
+    sessions.update(session.id, bridge_yaml=running(tailnet=False))
+    after = CliRunner().invoke(cli, ["run", "--detach"])
+
+    assert "nothing keeps it off the tailnet yet" in before.output
+    assert "localghost restart diary" in before.output
+    assert "tailnet yet" not in after.output
+    assert "already running" in after.output
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"), [("\n", True), ("false\n", False), ("false\n\n", True)]
+)
+def test_a_running_projects_own_labels_decide(monkeypatch, labels, expected) -> None:
+    monkeypatch.setattr(
+        sessions.subprocess, "run", lambda c, **k: CompletedProcess(c, 0, labels, "")
+    )
+    session = create(
+        mode="compose", name="diary", port=0, cwd=Path("/x"), command=(), log=None,
+        pid=None, project="diary",
+    )  # fmt: skip
+
+    assert sessions.on_tailnet(session) is expected
+
+
+def test_save_finds_the_setting_where_run_does(stack, tmp_path, monkeypatch) -> None:
+    project = stack({"name": "diary", "services": {"web": {"expose": ["8000"]}}})
+    (tmp_path / ".localghost.toml").write_text(
+        '[run]\nroot = "diary"\ntailnet = false\n'
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["save", "--project-root", "diary", "--type", "compose", "--no-input"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert LABEL in (project / "compose.override.yaml").read_text()
 
 
 def test_a_labelled_project_runs_without_a_tailnet_url(stack) -> None:

@@ -166,9 +166,13 @@ names, bare names and addresses, which would otherwise reach every application
 and the hub's local page with its project folders. That makes
 [`tailnet = false`](tailscale.md#keep-an-application-off-the-tailnet) hold for an
 application's own hostnames. It doesn't cover a custom route you add for another
-name, and the application's hostname is still visible to tailnet devices in the
+name or without one, such as a bare `PathPrefix`, and the application's hostname is still visible to tailnet devices in the
 Traefik dashboard. It limits who can reach an application by accident; it is no
 substitute for the application's own authentication.
+
+The refusal follows the device. A proxy of your own, in a container, that passes
+on a tailnet device's `X-Real-Ip` while asking the hub for a `.localhost` name is
+refused as the device would be.
 
 The share command exchanges a scoped OAuth credential for a temporary
 access token, creates a single-use short-lived device auth key, and updates

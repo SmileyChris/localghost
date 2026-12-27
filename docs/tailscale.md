@@ -249,9 +249,9 @@ Sharing the hub shares every application on it. To keep one on this machine, set
 tailnet = false
 ```
 
-Then run it again, or `localghost restart` it. It keeps its `.localhost` URL,
-gets no tailnet one, and isn't listed on the hub's page at
-`localghost.<suffix>`.
+If it is running, `localghost restart` it: the setting applies when an
+application starts. It keeps its `.localhost` URL, gets no tailnet one, and isn't
+listed on the hub's page at `localghost.<suffix>`.
 
 A Compose project's containers are started by Compose, so each routed service
 carries the choice as a label instead:
@@ -261,11 +261,13 @@ carries the choice as a label instead:
       - "io.localghost.tailnet=false"
 ```
 
-`localghost save --extend` adds it for the service it routes when the setting is
-in `.localghost.toml`. While the setting is there, `localghost run` refuses to
-start the project if any routed service lacks the label. The label alone is
-enough for one started with `docker compose up`, and lets you keep one service of
-a project off the tailnet and share the rest.
+`localghost save --extend` adds it for the one service it routes when the setting
+is in `.localghost.toml`; label any others by hand. While the setting is there,
+`localghost run` and `restart` refuse to start the project if any routed service
+lacks the label. The label alone is enough for one started with
+`docker compose up`, and lets you keep one service of a project off the tailnet
+and share the rest. A route that uses the same router or service name as one kept
+off the tailnet isn't shared either, as Traefik would mix the two.
 
 A [forward](running-host-apps.md#forwarding-a-running-server) has no settings of
 its own, so it is always shared.
@@ -363,6 +365,7 @@ entrypoint labels to be mirrored safely; unsupported rules remain localhost
 only and are reported by the provider.
 
 A tailnet device is only given names under the suffix. Asking the gateway for a
-`.localhost` name, a bare name or an address gets a 404. A custom route for any
-other name, such as ``Host(`shop.example.com`)``, isn't under localghost's
-control: it answers whoever reaches the hub and asks for it.
+name with `.localhost` in it, a bare name or an address gets a 404. A custom route
+that matches anything else, such as ``Host(`shop.example.com`)`` or a rule with no
+host at all, isn't under localghost's control: it answers whoever reaches the hub
+and asks for it.

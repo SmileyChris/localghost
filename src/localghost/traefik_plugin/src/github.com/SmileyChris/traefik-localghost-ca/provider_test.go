@@ -589,3 +589,61 @@ func TestContainersKeptOffTheTailnetAreNotMirrored(t *testing.T) {
 		}
 	}
 }
+
+func TestASharedRouterNeverReachesAKeptContainersService(t *testing.T) {
+	p := &Provider{domainSuffix: "tail1234"}
+	labels := func(router, service, host string) map[string]string {
+		return map[string]string{
+			"traefik.http.routers." + router + ".rule":                       "Host(`" + host + ".localhost`)",
+			"traefik.http.routers." + router + ".service":                    service,
+			"traefik.http.routers." + router + ".entrypoints":                "web",
+			"traefik.http.services." + service + ".loadbalancer.server.port": "80",
+		}
+	}
+	kept := labels("web", "app", "alpha")
+	kept["io.localghost.tailnet"] = "false"
+	for name, shared := range map[string]map[string]string{
+		"same router":             labels("web", "other", "beta"),
+		"same service":            labels("beta", "app", "beta"),
+		"same service, qualified": labels("beta", "app@docker", "beta"),
+		"same router and service": labels("web", "app", "beta"),
+	} {
+		for _, containers := range [][]ContainerInfo{{{Labels: kept}, {Labels: shared}}, {{Labels: shared}, {Labels: kept}}} {
+			if routers := p.mirroredRouters(containers); len(routers) != 0 {
+				t.Errorf("%s: mirrored %#v", name, routers)
+			}
+		}
+	}
+	apart := []ContainerInfo{{Labels: kept}, {Labels: labels("beta", "beta", "beta")}}
+	if routers := p.mirroredRouters(apart); len(routers) != 1 {
+		t.Errorf("a router of its own should be mirrored: %#v", routers)
+	}
+}
+
+func TestAContainerIsTakenOffTheTailnetEvenWhenCertificatesFail(t *testing.T) {
+	p := newTestProvider(t)
+	labels := map[string]string{
+		"traefik.http.routers.diary.rule":        "Host(`diary.localhost`)",
+		"traefik.http.routers.diary.service":     "diary",
+		"traefik.http.routers.diary.entrypoints": "web",
+	}
+	containers := []ContainerInfo{{Labels: labels}}
+	p.listContainers = func(context.Context) ([]ContainerInfo, error) { return containers, nil }
+	ch := make(chan json.Marshaler, 2)
+	p.domainSuffix = "tail1234"
+	p.httpOnly = true
+	p.publish(context.Background(), ch)
+	if payload := (<-ch).(*tlsPayload); len(payload.routers) != 1 {
+		t.Fatalf("routers = %#v, want one", payload.routers)
+	}
+
+	labels["io.localghost.tailnet"] = "false"
+	p.httpOnly = false
+	for i := 0; i <= maxProjects; i++ {
+		containers = append(containers, ContainerInfo{ProjectName: fmt.Sprintf("p%d", i)})
+	}
+	p.publish(context.Background(), ch)
+	if payload := (<-ch).(*tlsPayload); len(payload.routers) != 0 {
+		t.Fatalf("routers = %#v, want none", payload.routers)
+	}
+}

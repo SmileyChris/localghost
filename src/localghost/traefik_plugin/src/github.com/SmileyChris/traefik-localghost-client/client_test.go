@@ -143,18 +143,24 @@ func TestATailnetDeviceIsOnlyGivenTailnetNames(t *testing.T) {
 		{"over plain HTTP", "172.19.0.3:5000", "100.101.102.103"},
 	}
 	hosts := map[string]int{
-		"shop.tail1234":          200,
-		"traefik.tail1234:443":   200,
-		"shop.localhost":         404,
-		"SHOP.LocalHost.:80":     404,
-		"api.shop.localhost:443": 404,
-		"traefik.localhost":      404,
-		"localhost":              404,
-		"127.0.0.1":              404,
-		"100.77.0.1:80":          404,
-		"[fd7a:115c:a1e0::9]":    404,
-		"localghost-hub":         404,
-		"":                       404,
+		"shop.tail1234":           200,
+		"traefik.tail1234:443":    200,
+		"shop.localhost":          404,
+		"SHOP.LocalHost.:80":      404,
+		"api.shop.localhost:443":  404,
+		"traefik.localhost":       404,
+		"localhost":               404,
+		"127.0.0.1":               404,
+		"100.77.0.1:80":           404,
+		"[fd7a:115c:a1e0::9]":     404,
+		"localghost-hub":          404,
+		"localghost.tail1234":     200,
+		"localhost-demo.tail1234": 200,
+		// What an unanchored HostRegexp for a .localhost name would match.
+		"a.shop.localhost.tail1234": 404,
+		"a.shop.localhostx.y":       404,
+		"localhost.tail1234":        404,
+		"":                          404,
 	}
 	for _, sender := range senders {
 		for host, want := range hosts {
@@ -182,7 +188,22 @@ func TestADockerNetworkInTailscalesRangeIsNotTheTailnet(t *testing.T) {
 	if got := answered(t, path, "100.64.0.3:5000", "100.64.0.3", "shop.localhost"); got != 200 {
 		t.Errorf("a container: status = %d, want 200", got)
 	}
-	if got := answered(t, path, "100.64.0.3:5000", "100.101.102.103", "shop.localhost"); got != 404 {
-		t.Errorf("a device through the gateway: status = %d, want 404", got)
+	// Traefik doesn't trust a sender there, so it names the gateway itself. The
+	// lookup server stands in for one: both are at the address the URL names.
+	whois, _ := whoisServer(t)
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusOK) })
+	handler, err := New(context.Background(), next, &Config{RoutesPath: path, WhoisURL: whois.URL}, "localghost-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]int{"shop.localhost": 404, "shop.tail1234": 200} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Host, req.RemoteAddr = host, "127.0.0.1:5000"
+		req.Header.Set("X-Real-Ip", "127.0.0.1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("through the gateway, %s: status = %d, want %d", host, rec.Code, want)
+		}
 	}
 }

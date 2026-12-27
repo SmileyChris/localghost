@@ -11,9 +11,12 @@ import click
 
 
 def resolve_compose(
-    files: tuple[Path, ...], *, cwd: Path | None = None
+    files: tuple[Path, ...], *, cwd: Path | None = None, project: str | None = None
 ) -> dict[str, Any]:
     """Return Docker Compose's normalized JSON model.
+
+    `project` resolves it as that project, rather than the one Compose would
+    choose; labels that carry the project's name depend on it.
 
     `cwd` lets a caller resolve a project that isn't the process's own
     working directory (e.g. `run -C`) while still relying on Compose's own
@@ -21,6 +24,8 @@ def resolve_compose(
     the automatic `compose.override.yaml` merge.
     """
     command = ["docker", "compose"]
+    if project is not None:
+        command.extend(["--project-name", project])
     for compose_file in files:
         command.extend(["--file", str(compose_file)])
     command.extend(["config", "--format", "json"])

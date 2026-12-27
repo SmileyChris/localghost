@@ -633,6 +633,23 @@ def _check_restartable(entry: registry.RegistryEntry, name: str) -> None:
         _refuse_hub_project(name)
 
 
+def _check_compose_restart(
+    directory: Path, flags: registry.RunFlags, overrides: dict[str, object]
+) -> None:
+    """Refuse what `run` would, while the project is still up."""
+    resolved = _resolve_application(
+        working_directory=directory,
+        command=flags.command,
+        isolate=flags.isolate,
+        **{key: overrides[key] for key in _RESOLVED_BY},
+    )
+    if resolved.selected_type == "compose":
+        _checked_compose_project(resolved, bool(overrides["detach"]), quiet=True)
+
+
+_RESOLVED_BY = ("name", "selected_type", "root", "port", "config")
+
+
 def _restart_entry(
     ctx: click.Context,
     entry: registry.RegistryEntry,
@@ -650,22 +667,6 @@ def _restart_entry(
     if keep_running and running is not None and running.mode == "compose":
         # `run` starts what is missing of it.
         running = None
-    if running is not None and overrides["dry_run"]:
-        # Planned as if it had stopped, which a real restart does first.
-        where = "" if running.detached else f", running {_terminal_of(running)}"
-        info(f"Would stop {entry.name}{where}, then:")
-        overrides["replacing"] = running
-    elif running is not None:
-        if not running.detached:
-            where = _terminal_of(running)
-            message = f"{entry.name} is running in the foreground {where}"
-            if not _restart_interactive():
-                raise click.ClickException(
-                    f"{message}; stop it with: {COMMAND} sessions stop {entry.name}"
-                )
-            click.confirm(f"{message}. Stop it and run it here?", abort=True)
-        stop_session(running)
-        info(f"Stopped {entry.name}.")
     if not foreground and not overrides["detach"]:
         overrides["detach"] = entry.detached
     # The recorded name, not whatever the directory would derive: a project
@@ -682,6 +683,24 @@ def _restart_entry(
         overrides["root"] = Path(flags.root)
     if overrides["config"] is None and flags.config is not None:
         overrides["config"] = Path(flags.config)
+    if running is not None and overrides["dry_run"]:
+        # Planned as if it had stopped, which a real restart does first.
+        where = "" if running.detached else f", running {_terminal_of(running)}"
+        info(f"Would stop {entry.name}{where}, then:")
+        overrides["replacing"] = running
+    elif running is not None:
+        if running.mode == "compose":
+            _check_compose_restart(directory, flags, overrides)
+        if not running.detached:
+            where = _terminal_of(running)
+            message = f"{entry.name} is running in the foreground {where}"
+            if not _restart_interactive():
+                raise click.ClickException(
+                    f"{message}; stop it with: {COMMAND} sessions stop {entry.name}"
+                )
+            click.confirm(f"{message}. Stop it and run it here?", abort=True)
+        stop_session(running)
+        info(f"Stopped {entry.name}.")
     ctx.invoke(
         run,
         working_directory=directory,
@@ -2493,14 +2512,8 @@ def _run(
                 "compose does not accept a host command, --port or --isolate; "
                 "Compose owns them"
             )
-        model = resolve_compose((), cwd=resolved.root)
-        project = resolved.name or _local_project_name(resolved.root)
-        _refuse_hub_project(project)
-        _check_compose_routing(resolved.root, project, model, detach)
-        if resolved.tailnet is False:
-            _check_kept_off_tailnet(model)
+        project, model = _checked_compose_project(resolved, detach)
         shared = hostname_on_tailnet(model, f"{project}.localhost")
-        _note_other_compose_name(project, model)
         # Settled once, so everything below acts on the same project.
         resolved = replace(resolved, name=project)
         if dry_run:
@@ -2514,6 +2527,8 @@ def _run(
         # is already running would add a second session record to the same
         # containers, and stopping either would take the whole stack down.
         partial = _partly_running(project, resolved.root)
+        if partial is None and resolved.tailnet is False:
+            _warn_if_still_shared(project, resolved.root)
         if partial is not None:
             info(f"{project} is only partly running; starting the rest of it.")
         elif _already_serving(
@@ -2536,13 +2551,16 @@ def _run(
         return
     plan = resolved.plan
     assert plan is not None
-    if not (replacing and replacing.name == plan.name) and _already_serving(
-        plan.name,
-        plan.project_root or resolved.cwd,
-        refuse=resolved.explicit_run_settings,
-        may_attach=not (dry_run or detach),
-    ):
-        return
+    if not (replacing and replacing.name == plan.name):
+        if plan.tailnet is False:
+            _warn_if_still_shared(plan.name, plan.project_root or resolved.cwd)
+        if _already_serving(
+            plan.name,
+            plan.project_root or resolved.cwd,
+            refuse=resolved.explicit_run_settings,
+            may_attach=not (dry_run or detach),
+        ):
+            return
     if dry_run:
         _print_run_plan(plan, dry_run=True)
         return
@@ -2862,6 +2880,24 @@ def _finish_attached(name: str, outcome: Outcome) -> None:
         raise click.exceptions.Exit(outcome.status)
 
 
+def _warn_if_still_shared(name: str, directory: Path) -> None:
+    """Say when the running copy predates being kept off the tailnet."""
+    session = live_session(name)
+    if (
+        session is not None
+        and session.mode != "forward"
+        and Path(session.cwd).resolve() == directory.resolve()
+        and session_records.on_tailnet(session)
+    ):
+        warning(
+            "Tailnet",
+            [
+                f"{name} started before [run].tailnet was set to false, so nothing "
+                f"keeps it off the tailnet yet; apply it with: {COMMAND} restart {name}"
+            ],
+        )
+
+
 def _already_serving(
     name: str, directory: Path, *, refuse: bool, may_attach: bool = False
 ) -> bool:
@@ -3132,6 +3168,25 @@ def _check_compose_routing(
     )
 
 
+def _checked_compose_project(
+    resolved: ResolvedApplication, detach: bool, *, quiet: bool = False
+) -> tuple[str, dict[str, object]]:
+    """The project to run and its model, once nothing stands in its way."""
+    model = resolve_compose((), cwd=resolved.root)
+    project = resolved.name or _local_project_name(resolved.root)
+    _refuse_hub_project(project)
+    if not quiet:
+        _note_other_compose_name(project, model)
+    if model.get("name", project) != project:
+        # Its labels usually carry the project's name, so read them as they
+        # will be when it runs.
+        model = resolve_compose((), cwd=resolved.root, project=project)
+    _check_compose_routing(resolved.root, project, model, detach)
+    if resolved.tailnet is False:
+        _check_kept_off_tailnet(model)
+    return project, model
+
+
 def _check_kept_off_tailnet(model: dict[str, object]) -> None:
     """Refuse a project meant to be kept off the tailnet that would not be.
 
@@ -3141,11 +3196,15 @@ def _check_kept_off_tailnet(model: dict[str, object]) -> None:
     shared = services_on_tailnet(model)
     if shared:
         services = " and ".join(f"'{name}'" for name in shared)
+        # `save` only ever labels the one service it routes.
+        fix = (
+            f"it, or run: {COMMAND} save --service {shared[0]} --extend"
+            if len(shared) == 1
+            else "each"
+        )
         raise click.ClickException(
-            "[run].tailnet is false, but nothing keeps "
-            f"{services} off the tailnet; add the label {TAILNET_LABEL}=false to "
-            f"{'it' if len(shared) == 1 else 'each'}, or run: "
-            f"{COMMAND} save --extend"
+            f"[run].tailnet is false, but nothing keeps {services} off the "
+            f"tailnet; add the label {TAILNET_LABEL}=false to {fix}"
         )
 
 
@@ -4239,6 +4298,7 @@ def save(
             extend=extend,
             dry_run=dry_run,
             interactive=interactive,
+            tailnet=_saved_tailnet(start, cwd),
         )
         if selected_type == "compose" and not files and output is None:
             try:
@@ -4474,10 +4534,16 @@ def _pin_compose_type(
     _save_run_config(root, config, extend=extend, interactive=interactive)
 
 
-def _saved_tailnet(directory: Path) -> bool:
-    """Whether the project's configuration lets it onto the tailnet."""
-    config_file = discover_config(directory)
-    return config_file is None or load_config(config_file).tailnet is not False
+def _saved_tailnet(*directories: Path) -> bool:
+    """Whether the project's configuration lets it onto the tailnet.
+
+    Looked for from where `save` was run, as `run` would, and from the project:
+    a config above the project may be found from only one of them.
+    """
+    found = {discover_config(directory) for directory in directories}
+    return all(
+        load_config(path).tailnet is not False for path in found if path is not None
+    )
 
 
 def _save_compose_project(
@@ -4490,6 +4556,7 @@ def _save_compose_project(
     extend: bool,
     dry_run: bool,
     interactive: bool,
+    tailnet: bool,
 ) -> None:
     """Persist the Compose setup for a Compose project."""
     output = output or cwd / "compose.override.yaml"
@@ -4509,7 +4576,6 @@ def _save_compose_project(
     candidate = _select_candidate(candidates, service_name, interactive)
     selected_port = _select_port(candidate, port, interactive)
     validate_proxy_configuration(model, project_name, candidate, selected_port)
-    tailnet = _saved_tailnet(cwd)
 
     if output_exists:
         should_extend = extend or dry_run
@@ -4682,7 +4748,7 @@ def _save_dockerfile_project(
     if output.exists() and not dry_run:
         raise click.ClickException(f"refusing to overwrite existing '{output}'")
     document = create_dockerfile_compose(
-        service_name, port, tailnet=_saved_tailnet(project_root)
+        service_name, port, tailnet=_saved_tailnet(start, project_root)
     )
     if dry_run:
         _preview(output, render_override(document))

@@ -24,6 +24,7 @@ from pathlib import Path
 import click
 
 from . import processes, registry
+from .compose import TAILNET_LABEL
 from .feedback import COMMAND, info, warning
 from .paths import state_directory
 
@@ -264,6 +265,24 @@ def compose_state(project: str) -> str | None:
     if all(state == "running" for state in routed):
         return "running"
     return PARTLY
+
+
+def on_tailnet(session: Session) -> bool:
+    """Whether a running session's own labels let the tailnet reach it."""
+    if session.mode != "compose":
+        return f"{TAILNET_LABEL}=false" not in session.bridge_yaml
+    result = subprocess.run(
+        [
+            "docker", "ps",
+            "--filter", f"label=com.docker.compose.project={session.project}",
+            "--filter", "label=traefik.enable=true",
+            "--format", f'{{{{.Label "{TAILNET_LABEL}"}}}}',
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )  # fmt: skip
+    return "" in result.stdout.split("\n")[:-1]
 
 
 def state(session: Session) -> str | None:

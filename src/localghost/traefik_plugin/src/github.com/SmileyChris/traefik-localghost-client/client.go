@@ -89,7 +89,7 @@ func (c *client) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	if err == nil {
 		ip := net.ParseIP(host)
 		thisMachine := c.isThisMachine(ip)
-		if !thisMachine && c.isFromTailnet(ip, req.Header.Get("X-Real-Ip")) && isLocalName(req.Host) {
+		if !thisMachine && isLocalName(req.Host) && c.isFromTailnet(ip, req.Header.Get("X-Real-Ip")) {
 			http.Error(rw, "This name is only served on the hub's own machine.", http.StatusNotFound)
 			return
 		}
@@ -129,12 +129,17 @@ func (c *client) tailnetPeer(connection net.IP, realIP string) net.IP {
 
 // isFromTailnet reports whether a request came in over the tailnet. Unlike
 // tailnetPeer it takes any sender's word for that, since believing a false
-// one only turns a request away.
+// one only turns a request away. The gateway itself carries nothing but tailnet
+// requests, and is all there is to go by where Traefik doesn't trust its address
+// and so drops what it says about the device.
 func (c *client) isFromTailnet(connection net.IP, realIP string) bool {
 	if isTailnet(net.ParseIP(realIP)) && !c.isOnOwnNetwork(net.ParseIP(realIP)) {
 		return true
 	}
-	return isTailnet(connection) && !c.isOnOwnNetwork(connection)
+	if isTailnet(connection) && !c.isOnOwnNetwork(connection) {
+		return true
+	}
+	return c.identities != nil && c.identities.isGateway(connection)
 }
 
 // isOnOwnNetwork reports whether ip is on one of Traefik's own networks,
@@ -151,7 +156,9 @@ func (c *client) isOnOwnNetwork(ip net.IP) bool {
 // isLocalName reports whether a Host header names something only this
 // machine has: a .localhost name, or an address or bare name, for which the
 // hub's own pages answer as they would here. It reads the name as Traefik's
-// router does, whatever its case and with or without a final dot.
+// router does, whatever its case and with or without a final dot. A HostRegexp
+// rule for a .localhost name matches one anywhere in the host unless it is
+// anchored, so the name may not appear there at all.
 func isLocalName(host string) bool {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
@@ -160,7 +167,7 @@ func isLocalName(host string) bool {
 	if net.ParseIP(strings.Trim(host, "[]")) != nil {
 		return true
 	}
-	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost")
+	return !strings.Contains(host, ".") || strings.HasPrefix(host, "localhost.") || strings.Contains(host, ".localhost")
 }
 
 func (c *client) isThisMachine(ip net.IP) bool {

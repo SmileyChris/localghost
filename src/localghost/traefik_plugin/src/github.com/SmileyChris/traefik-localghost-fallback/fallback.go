@@ -713,7 +713,11 @@ func (f *Fallback) respondWelcome(rw http.ResponseWriter, v view, entries []entr
 	if !wantsHTML {
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.WriteHeader(http.StatusOK)
-		fmt.Fprintf(rw, "localghost hub is running (%d remembered project(s))\n", len(entries))
+		if v.Remote() {
+			fmt.Fprintln(rw, "localghost hub is running")
+		} else {
+			fmt.Fprintf(rw, "localghost hub is running (%d remembered project(s))\n", len(entries))
+		}
 		if t := f.trust(v); t != nil {
 			fmt.Fprintf(rw, "HTTPS root: %s (%s)\n", t.RootURL, t.Fingerprint)
 		}
