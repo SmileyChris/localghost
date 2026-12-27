@@ -25,7 +25,17 @@ from typing import NoReturn
 
 import click
 
-from . import forwarder, forwards, guide, picker, registry, scope, statusbar, terminal
+from . import (
+    compose_project,
+    forwarder,
+    forwards,
+    guide,
+    picker,
+    registry,
+    scope,
+    statusbar,
+    terminal,
+)
 from . import sessions as session_records
 from .attach import (
     Outcome,
@@ -64,6 +74,7 @@ from .feedback import (
     warning,
 )
 from .generator import (
+    RESERVED_NAMES,
     Candidate,
     choose_port,
     create_dockerfile_compose,
@@ -72,6 +83,7 @@ from .generator import (
     load_override,
     rank_services,
     render_override,
+    reserved_name_error,
     validate_project_name,
     validate_project_name_value,
     validate_proxy_configuration,
@@ -83,7 +95,6 @@ from .ports import PortInUse
 from .roots import discover_config, resolve_root
 from .routes import active_routes, proxy_is_running
 from .runner import (
-    COMPOSE_FILENAMES,
     GENERIC_NAMES,
     RUN_TYPES,
     RunPlan,
@@ -2185,10 +2196,13 @@ def _run(
                 "compose does not accept a host command, --port or --isolate; "
                 "Compose owns them"
             )
-        project = resolved.name or _local_project_name(resolved.root)
-        # Settled once: asking again could cost another `docker compose config`.
+        model = resolve_compose((), cwd=resolved.root)
+        project = resolved.name or _local_project_name(resolved.root, model)
+        if project in RESERVED_NAMES:
+            raise reserved_name_error(project)
+        # Settled once, so everything below acts on the same project.
         resolved = replace(resolved, name=project)
-        _check_compose_routing(resolved.root, project, detach)
+        _check_compose_routing(resolved.root, project, model, detach)
         if dry_run:
             compose_dry_run(
                 project=project,
@@ -2758,16 +2772,16 @@ def _detach_host(plan: RunPlan, cwd: Path) -> None:
 
 
 def _check_compose_routing(
-    compose_root: Path, project: str, detach: bool = False
+    compose_root: Path, project: str, model: dict[str, object], detach: bool = False
 ) -> None:
     """Refuse a compose run whose project isn't wired to the hub.
 
-    Reads the merged model via `resolve_compose`, never a file on disk,
+    Reads the merged `model` from `resolve_compose`, never a file on disk,
     since the routing labels may arrive from an override file or a `-f`
     stack that only the resolved model reflects. `docker compose config`
     is read-only, so this is safe to run on the `--dry-run` path too.
 
-    Never passes an explicit `--file`: that disables Compose's automatic
+    The model never comes from an explicit `--file`: that disables Compose's automatic
     `compose.override.yaml` merge, so a project `save` just fixed would
     still be refused. `_run_compose`'s real `docker compose up` also passes
     no `--file`, relying on Compose's own discovery against `cwd`, so this
@@ -2775,7 +2789,7 @@ def _check_compose_routing(
     than the process's own working directory, for `-C`/`--project-root` runs.
     """
     compose_file = _compose_file(compose_root)
-    problem = routing_problem(resolve_compose((), cwd=compose_root))
+    problem = routing_problem(model)
     if problem is None:
         return
     label = compose_file.name if compose_file else "the Compose project"
@@ -2793,12 +2807,8 @@ def _check_compose_routing(
 
 
 def _run_compose(
-    cwd: Path, name: str | None, detach: bool, *, status_bar: bool = True
+    cwd: Path, project: str, detach: bool, *, status_bar: bool = True
 ) -> None:
-    # Same precedence save uses -- COMPOSE_PROJECT_NAME, then .env, then
-    # `name:`, then the directory -- so this and a plain `docker compose up`
-    # agree on the project rather than building two stacks from one directory.
-    project = name or _local_project_name(cwd)
     title()
     public_origin = _proxy_origin(project)
     command = ["docker", "compose", "--project-name", project, "up"]
@@ -3409,7 +3419,8 @@ def _record_registry(
     save passes neither.
     """
     if resolved.selected_type == "compose":
-        name = resolved.name or _local_project_name(resolved.root)
+        name = resolved.name
+        assert name is not None
         if detached is not None:
             _note_replaced_forward(name)
         registry.record(
@@ -3855,7 +3866,7 @@ def save(
                 + " in the project directory); this output would not be part "
                 "of the project this would start"
             )
-        _save_compose_project(
+        model = _save_compose_project(
             cwd=cwd,
             files=files,
             service_name=service_name,
@@ -3879,7 +3890,12 @@ def save(
                     ],
                 )
         if not dry_run:
-            registry.record(_local_project_name(cwd), cwd, "compose")
+            # Nothing is started here, so a name that cannot be settled is left
+            # for `run` to explain rather than remembered wrongly.
+            with suppress(click.ClickException):
+                registry.record(
+                    _local_project_name(cwd, model), cwd, "compose"
+                )
         if run_after and not dry_run:
             _run_after_save(ctx, working_directory=cwd, selected_type="compose")
         return
@@ -4103,8 +4119,8 @@ def _save_compose_project(
     extend: bool,
     dry_run: bool,
     interactive: bool,
-) -> None:
-    """Persist the Compose setup for a Compose project."""
+) -> dict[str, object]:
+    """Persist the Compose setup for a Compose project; return its model."""
     output = output or cwd / "compose.override.yaml"
     _check_override_shadowing(output)
     output_exists = output.exists()
@@ -4166,6 +4182,7 @@ def _save_compose_project(
             f"Run it with {COMMAND} run, or start the hub and keep using "
             "docker compose up."
         )
+    return model
 
 
 def _persist_resolved_application(
@@ -4361,13 +4378,14 @@ def _is_interactive(no_input: bool) -> bool:
     return not no_input and sys.stdin.isatty()
 
 
-def _local_project_name(root: Path | None = None) -> str:
+def _local_project_name(
+    root: Path | None = None, model: dict[str, object] | None = None
+) -> str:
     """The Compose project name, by Compose's own precedence.
 
-    A `name:` in the Compose file is read back from Compose, which knows how
-    to merge and interpolate it. A project already remembered under its folder
-    name keeps that one: its containers and volumes belong to it, and changing
-    projects would start it again with empty ones.
+    `model` is the project's resolved one, without which a `name:` in the
+    Compose file goes unseen. Following that name can mean leaving behind the
+    project this directory already has: see `compose_project`.
     """
     if project_name := os.environ.get("COMPOSE_PROJECT_NAME"):
         return project_name
@@ -4382,29 +4400,12 @@ def _local_project_name(root: Path | None = None) -> str:
 
     normalized = re.sub(r"[^a-z0-9_-]+", "", root.name.lower())
     folder = normalized.lstrip("-_")
-    if not _declares_project_name(root) or any(
-        entry.name == folder
-        and entry.type == "compose"
-        and Path(entry.directory).resolve() == root.resolve()
-        for entry in registry.entries()
-        if not registry.is_forward(entry)
-    ):
+    if model is None:
         return folder
-    return str(resolve_compose((), cwd=root).get("name") or folder)
-
-
-def _declares_project_name(root: Path) -> bool:
-    """Might a Compose file here have a top-level `name:`?
-
-    Only saves asking Docker, so it may say yes too often but not no.
-    """
-    return any(
-        re.search(
-            r"""^["']?name["']?\s*:""", path.read_text(encoding="utf-8"), re.MULTILINE
-        )
-        for name in (*COMPOSE_FILENAMES, *COMPOSE_OVERRIDE_NAMES)
-        if (path := root / name).is_file()
-    )
+    project, note = compose_project.settle(root, model, folder)
+    if note:
+        info(note, err=True)
+    return project
 
 
 def _select_candidate(

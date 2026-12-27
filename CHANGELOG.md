@@ -17,8 +17,11 @@ uses [Semantic Versioning](https://semver.org/).
 - `run` and `save` use a `name:` in the Compose file as the project name, as
   `docker compose` does, below `COMPOSE_PROJECT_NAME`. They used the directory
   name, so `run` and `docker compose up` could start two separate projects. A
-  project localghost already remembers under its directory name keeps it, along
-  with its containers and volumes.
+  directory whose containers or volumes are under the directory name keeps it,
+  and `run` says so. Two checkouts that share a `name:` no longer get a project
+  each by default: `run` refuses the second and asks for `--name`.
+- `run` refuses a Compose project called `localghost`, `traefik` or `trust`, as
+  `save` does. Those belong to the hub.
 - `status --json` and `sessions list --json` no longer include `bridge_yaml`,
   an internal definition that made up much of the output.
 - `run --detach` on a Compose project without routing suggests `save` and then
@@ -30,8 +33,10 @@ uses [Semantic Versioning](https://semver.org/).
   after ten seconds, where there was only a ghost page and an empty log. A Vite
   or Astro server that ignored its port is relayed to, as in a foreground run.
   Both need a native Linux Docker daemon.
+- A detached application stayed unreachable if something briefly tested its port
+  just before it started.
 - `save --isolate` on a detected project type saved a random host port as the
-  application's own port.
+  application's own port. Correct the `port` in a config saved that way by hand.
 
 ## [4.9.0] - 2026-12-09
 

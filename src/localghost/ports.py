@@ -396,12 +396,15 @@ def loopback_only(pgid: int, port: int) -> Listener | None:
     None means there is nothing to say: either nothing holds `port` yet, or
     what holds it is reachable.
     """
-    opened = [item for item in listeners(pgid) if item.port == port]
-    if not opened:
+    return loopback_among(listeners(pgid), port)
+
+
+def loopback_among(opened: list[Listener], port: int) -> Listener | None:
+    """`loopback_only`, over listeners already read."""
+    found = [item for item in opened if item.port == port]
+    if any(not _is_loopback(item.host) for item in found):
         return None
-    if any(not _is_loopback(item.host) for item in opened):
-        return None
-    return opened[0]
+    return found[0] if found else None
 
 
 def _is_loopback(host: str) -> bool:

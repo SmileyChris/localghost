@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from localghost import feedback, scope
+from localghost import compose_project, feedback, scope
 
 
 @pytest.fixture(autouse=True)
@@ -80,3 +80,13 @@ def no_systemd_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     `test_scope` turns it on where the wrapping itself is the subject.
     """
     monkeypatch.setattr(scope, "_available", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def no_compose_projects(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Find nothing in Docker under any Compose project name.
+
+    Whatever the developer has running must not decide what a test's project
+    is called. `test_compose_project` puts things there.
+    """
+    monkeypatch.setattr(compose_project, "_labels", lambda *args: [])

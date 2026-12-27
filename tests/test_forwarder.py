@@ -254,8 +254,11 @@ def test_detached_leader_relays_a_loopback_application(monkeypatch):
 
 @pytest.fixture
 def leader(monkeypatch):
-    """Run the detached leader against made-up listeners, quickly."""
-    from localghost import detached, runner
+    """Run the detached leader against made-up listeners, quickly.
+
+    Each step is what one look finds; the last one lasts.
+    """
+    from localghost import detached, misplaced
 
     relayed = []
 
@@ -264,38 +267,78 @@ def leader(monkeypatch):
         relayed.append((target, bind, port))
         yield
 
-    def run(run_type, *opened, relay_grace=0.0):
-        monkeypatch.setattr(detached.ports, "listeners", lambda pgid: list(opened))
+    def run(run_type, *steps, elsewhere=(), note=0.05):
+        looks = list(steps)
+        monkeypatch.setattr(
+            detached.ports,
+            "listeners",
+            lambda pgid: looks.pop(0) if len(looks) > 1 else looks[0],
+        )
+        monkeypatch.setattr(detached.ports, "listeners_on", lambda port: elsewhere)
         monkeypatch.setattr(detached.forwarder, "gateway", lambda: "172.17.0.1")
         monkeypatch.setattr(detached.forwarder, "forwarding", forwarding)
         monkeypatch.setattr(detached, "_POLL", 0.02)
-        monkeypatch.setattr(detached, "_WRONG_PORT_NOTE", 0.05)
-        monkeypatch.setattr(runner, "RELAY_GRACE", relay_grace)
-        status = detached.main(["8001", "shared", run_type, "sleep", "0.3"])
-        assert status == 0
+        monkeypatch.setattr(detached, "_WRONG_PORT_NOTE", note)
+        monkeypatch.setattr(misplaced, "RELAY_GRACE", 0.0)
+        assert detached.main(["8001", "shared", run_type, "sleep", "0.4"]) == 0
         return relayed
 
     return run
 
 
-def test_detached_leader_logs_an_application_on_the_wrong_port(leader, capsys):
-    relayed = leader("custom", ports.Listener("127.0.0.1", 9100))
+_HELPER = ports.Listener("127.0.0.1", 9100)
+_LOOPBACK = ports.Listener("127.0.0.1", 8001)
+_REACHABLE = ports.Listener("0.0.0.0", 8001)
 
+
+def test_detached_leader_logs_an_application_on_the_wrong_port(leader, capsys):
+    assert leader("custom", [_HELPER]) == []
     output = capsys.readouterr().out
-    assert relayed == []
     assert output.count("listening on 127.0.0.1:9100, not on port 8001") == 1
 
 
 def test_detached_leader_relays_a_dev_server_that_ignored_its_port(leader, capsys):
     landed = ports.Listener("127.0.0.1", 5174)
 
-    assert leader("vite", landed) == [(landed, "172.17.0.1", 8001)]
+    assert leader("vite", [landed]) == [(landed, "172.17.0.1", 8001)]
     assert "8001 to port 5174" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("opened", [(), (ports.Listener("0.0.0.0", 8001),)])
+@pytest.mark.parametrize("opened", [[], [_REACHABLE, _HELPER]])
 def test_detached_leader_says_nothing_without_a_wrong_port(leader, capsys, opened):
-    helper = (ports.Listener("127.0.0.1", 9100),) if opened else ()
-
-    assert leader("custom", *opened, *helper) == []
+    assert leader("custom", opened) == []
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("probe", [_REACHABLE, _LOOPBACK])
+def test_detached_leader_is_not_settled_by_a_test_of_the_port(leader, probe):
+    # A tool binds the port to see that it is free, then the application does.
+    relayed = leader("custom", [probe], [], [_LOOPBACK])
+
+    assert relayed == [(_LOOPBACK, "172.17.0.1", 8001)]
+
+
+def test_detached_leader_corrects_its_note_once_a_slow_application_arrives(
+    leader, capsys
+):
+    assert leader("custom", *[[_HELPER]] * 6, [_HELPER, _REACHABLE], note=0.04) == []
+    first, last = capsys.readouterr().out.strip().split("localghost: ")[1:]
+    assert first.startswith("so far, the application is listening on")
+    assert last == "now listening on port 8001 as expected."
+
+
+def test_detached_leader_stays_quiet_when_the_port_is_served_from_elsewhere(
+    leader, capsys
+):
+    # A server that left the process group still answers there.
+    assert leader("custom", [_HELPER], elsewhere=[_REACHABLE]) == []
+    assert capsys.readouterr().out == ""
+
+
+def test_detached_leader_needs_nothing_more_once_started():
+    """An upgrade can remove these files while the application still runs."""
+    import inspect
+
+    from localghost import detached
+
+    assert "import" not in inspect.getsource(detached.main)

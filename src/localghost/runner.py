@@ -32,6 +32,13 @@ from .generator import (
     render_override,
     reserved_name_error,
 )
+from .misplaced import (
+    DEFAULT_PORTS,
+    RELAY_GRACE,
+    misplaced_message,
+    relay_target,
+    shown_address,
+)
 
 
 @dataclass(frozen=True)
@@ -83,21 +90,7 @@ SAVABLE_NON_COMPOSE_TYPES = tuple(item for item in SUPPORTED_TYPES if item != "c
 # server itself does -- a database the dev script starts first, say. A relay
 # kills nothing and rests on firm evidence, so it can be raised sooner; a run
 # is only stopped once a boot that slow would have finished.
-RELAY_GRACE = 5.0
 _WRONG_PORT_GRACE = 30.0
-
-# Where an error sends a reader for the longer story.
-_DOCS = "https://smileychris.github.io/localghost"
-
-DEFAULT_PORTS = {
-    "django": 8000,
-    "vite": 5173,
-    "astro": 4321,
-    "cakephp": 8765,
-    "laravel": 8000,
-    "php": 8080,
-    "html": 8080,
-}
 
 COMPOSE_FILENAMES = (
     "compose.yaml",
@@ -972,7 +965,7 @@ def execute(
         if relay(
             found,
             lambda address: (
-                f"Application bound {_address(found)}; relaying from "
+                f"Application bound {shown_address(found)}; relaying from "
                 f"{address}:{plan.port} so the hub can reach it."
             ),
         ):
@@ -1001,7 +994,7 @@ def execute(
             if relay(
                 target,
                 lambda address: (
-                    f"Application is listening on {_address(target)} rather "
+                    f"Application is listening on {shown_address(target)} rather "
                     f"than port {plan.port}; relaying from {address}:"
                     f"{plan.port} so the hub can reach it."
                 ),
@@ -1130,16 +1123,10 @@ def _spawn_in_own_session(
     return subprocess.Popen(launch, cwd=cwd, start_new_session=True)
 
 
-def _address(found: ports.Listener) -> str:
-    """Render a listener the way a reader expects to see it written."""
-    host = f"[{found.host}]" if ":" in found.host else found.host
-    return f"{host}:{found.port}"
-
-
 def _unreachable_message(plan: RunPlan, found: ports.Listener) -> str:
     """Explain an application that started somewhere the hub cannot reach."""
     lines = [
-        f"the application is listening on {_address(found)}, which the "
+        f"the application is listening on {shown_address(found)}, which the "
         "hub cannot reach",
         "  it binds loopback only, and the hub connects from a container over "
         "the host gateway",
@@ -1153,50 +1140,6 @@ def _unreachable_message(plan: RunPlan, found: ports.Listener) -> str:
             f"{COMMAND} run --port {plan.port} -- <command> --host 0.0.0.0 "
             f"--port {plan.port}"
         )
-    return "\n".join(lines)
-
-
-def relay_target(run_type: str, opened: list[ports.Listener]) -> ports.Listener | None:
-    """The one listener a relay may point the planned port at, if any.
-
-    Only a Vite or Astro dev server that ignored its --port has a known place
-    to land: its own default, walked upward past anything taken, the way
-    localghost's own selection walks. A lone listener there is the
-    application. Anywhere else, or beside other listeners, it could as easily
-    be a helper the dev script started first, and relaying to that would
-    serve the wrong thing at the URL.
-    """
-    if len(opened) != 1 or run_type not in ("vite", "astro"):
-        return None
-    only = opened[0]
-    start = DEFAULT_PORTS[run_type]
-    return only if start <= only.port < start + ports.WALK else None
-
-
-def misplaced_message(run_type: str, port: int, opened: list[ports.Listener]) -> str:
-    """Explain an application that came up on a port other than the planned one."""
-    places = [_address(item) for item in sorted(opened, key=lambda item: item.port)]
-    where = (
-        places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
-    )
-    lines = [
-        f"the application is listening on {where}, not on port {port} "
-        "where the hub expects it",
-    ]
-    if run_type in ("vite", "astro"):
-        lines.append(
-            "  the dev script appears to drop the --port localghost passes; "
-            f'forward "$@" to {run_type}, or name the command directly: '
-            f"{COMMAND} run --port {port} -- <command> --port {port}"
-        )
-    else:
-        lines.append(
-            "  the command has to listen on the port it is given: include {port} "
-            "in it, or pass --port to match where it already listens"
-        )
-    lines.append(
-        f"  see {_DOCS}/troubleshooting/#the-application-is-listening-on-another-port"
-    )
     return "\n".join(lines)
 
 

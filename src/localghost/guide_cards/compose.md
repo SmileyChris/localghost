@@ -24,8 +24,12 @@ works once the hub is up: `{localghost} hub up`.
 ## Rules
 
 - NAME is `COMPOSE_PROJECT_NAME` (environment or `.env`), then `name:` in the
-  Compose file, then the folder name. `run --name` overrides it once;
-  `save --name` is refused.
+  Compose file, then the folder name. A project whose volumes are under its folder
+  name keeps that; `run` says so. `run --name` overrides it; `save --name` is
+  refused.
+- If `run` can't tell which project holds the data, or another checkout uses the
+  `name:`, it stops and asks for `--name`. The wrong one starts with empty volumes
+  or takes over the other's, so ask the user unless it is clear.
 - `run` refuses `--port` and `--isolate` here. Don't add a `--` command: it runs on
   the host instead of Compose.
 - The app must listen on 0.0.0.0 inside its container, not 127.0.0.1.

@@ -25,20 +25,13 @@ import subprocess
 import sys
 import time
 
-from . import forwarder, ports
+from . import forwarder, misplaced, ports
 
 _POLL = 0.5
 
 # How long the application may listen elsewhere before the log says so. Well
 # short of what stops a foreground run, as an early note does no harm.
 _WRONG_PORT_NOTE = 10.0
-
-
-def _target(port: int, isolated: bool) -> ports.Listener | None:
-    if isolated:
-        # pasta always takes host loopback, and hides its sockets from /proc.
-        return ports.Listener("127.0.0.1", port)
-    return ports.loopback_only(os.getpgrp(), port)
 
 
 def main(argv: list[str]) -> int:
@@ -50,6 +43,7 @@ def main(argv: list[str]) -> int:
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, lambda *_: None)
     settled = noted = False
+    reachable = 0
     misplaced_since: float | None = None
     with contextlib.ExitStack() as relays:
         while True:
@@ -60,32 +54,46 @@ def main(argv: list[str]) -> int:
                 pass
             if settled:
                 continue
-            target = _target(port, isolated)
+            # pasta always takes host loopback, and hides its sockets from /proc.
+            opened = (
+                [ports.Listener("127.0.0.1", port)]
+                if isolated
+                else ports.listeners(os.getpgrp())
+            )
+            target = ports.loopback_among(opened, port)
+            if target is None and any(item.port == port for item in opened):
+                # The hub can reach it as it is. Seen twice, in case a tool was
+                # only testing that the port is free for an application that
+                # then binds loopback.
+                misplaced_since = None
+                reachable += 1
+                settled = reachable > 1
+                if settled and noted:
+                    print(
+                        f"localghost: now listening on port {port} as expected.",
+                        flush=True,
+                    )
+                continue
+            reachable = 0
             if target is None:
-                opened = ports.listeners(os.getpgrp())
-                if any(item.port == port for item in opened):
-                    # Bound. Asked again, in case that was only just now and on
-                    # loopback; otherwise the hub can reach it as it is.
-                    misplaced_since = None
-                    settled = _target(port, isolated) is None
-                    continue
                 if not opened:
                     misplaced_since = None
                     continue
                 now = time.monotonic()
                 misplaced_since = misplaced_since or now
                 waited = now - misplaced_since
-                # Imported only now: this process lasts as long as the
-                # application, and hardly ever needs any of it.
-                from . import runner
-
-                if waited >= runner.RELAY_GRACE:
-                    target = runner.relay_target(run_type, opened)
+                if waited >= misplaced.RELAY_GRACE:
+                    target = misplaced.relay_target(run_type, opened)
                 if target is None:
-                    if waited >= _WRONG_PORT_NOTE and not noted:
+                    if (
+                        waited >= _WRONG_PORT_NOTE
+                        and not noted
+                        # A server that left this process group is still there.
+                        and not ports.listeners_on(port)
+                    ):
                         noted = True
-                        message = runner.misplaced_message(run_type, port, opened)
-                        print(f"localghost: {message}", flush=True)
+                        message = misplaced.misplaced_message(run_type, port, opened)
+                        print(f"localghost: so far, {message}", flush=True)
                     continue
             settled = True
             address = forwarder.gateway()

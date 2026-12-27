@@ -1567,7 +1567,7 @@ def test_compose_run_dry_run_prints_the_plan_and_starts_nothing(
     (tmp_path / "compose.yaml").write_text("services: {}\n")
     # docker compose config is read-only, but _run_proxy and a docker
     # compose ... up must never run on a dry run, so those stay pytest.fail.
-    install_compose(monkeypatch, routed_compose_model())
+    install_compose(monkeypatch, routed_compose_model(project=tmp_path.name))
     monkeypatch.setattr(
         "localghost.cli._run_proxy",
         lambda *args, **kwargs: pytest.fail("started the proxy"),
@@ -2562,7 +2562,7 @@ def test_compose_run_pins_before_the_hub_is_reconciled(monkeypatch, tmp_path) ->
         "localghost.cli._run_proxy", lambda *args, **kwargs: order.append("proxy")
     )
     monkeypatch.setattr("localghost.cli._https_configured", lambda: False)
-    monkeypatch.setattr("localghost.cli._check_compose_routing", lambda *a: None)
+    install_compose(monkeypatch, routed_compose_model())
 
     def fake_subprocess_run(command, **kwargs):
         order.append("compose-up")
@@ -2645,7 +2645,7 @@ def test_run_with_explicit_settings_refuses_a_live_session(
 
 def test_run_honours_compose_file_from_the_environment(monkeypatch) -> None:
     started = []
-    monkeypatch.setattr("localghost.cli._check_compose_routing", lambda *a: None)
+    install_compose(monkeypatch, routed_compose_model())
     monkeypatch.setattr(
         "localghost.cli.compose_dry_run", lambda **kwargs: started.append(kwargs)
     )
@@ -2763,39 +2763,6 @@ def test_unconfigured_compose_run_offers_save_run_in_one_step() -> None:
         assert detached.exit_code != 0
         assert "save --run" not in detached.output
         assert "then localghost run --detach" in detached.output
-
-
-@pytest.mark.parametrize(
-    ("declared", "dotenv", "remembered", "expected"),
-    [
-        (True, False, None, "declared"),
-        (True, True, None, "from-dotenv"),
-        (False, False, None, "folder"),
-        # Its containers and volumes are under the folder name.
-        (True, False, "folder", "folder"),
-        (True, False, "elsewhere", "declared"),
-    ],
-)
-def test_compose_run_follows_a_name_in_the_compose_file(
-    monkeypatch, tmp_path, declared, dotenv, remembered, expected
-) -> None:
-    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
-    root = tmp_path / "folder"
-    root.mkdir()
-    (root / "compose.yaml").write_text(
-        ("name: declared\n" if declared else "") + "services: {}\n"
-    )
-    if dotenv:
-        (root / ".env").write_text("COMPOSE_PROJECT_NAME=from-dotenv\n")
-    if remembered:
-        directory = root if remembered == "folder" else tmp_path
-        registry.record("folder", directory, "compose")
-    install_compose(monkeypatch, {**routed_compose_model(), "name": "declared"})
-
-    result = CliRunner().invoke(cli, ["run", "-C", str(root), "--dry-run"])
-
-    assert result.exit_code == 0, result.output
-    assert f"//{expected}.localhost" in result.output
 
 
 def test_compose_run_detached_twice_keeps_one_session(monkeypatch, tmp_path) -> None:
