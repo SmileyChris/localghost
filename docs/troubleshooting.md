@@ -203,6 +203,8 @@ logged in, or `http://` links generated inside an HTTPS page — both mean
 Django has not been told to trust the hub's forwarded scheme. See
 [Django](integrating-applications.md#django) for all three settings.
 
+If Vite answers `403` at the tailnet name only, see [Vite](tailscale.md#vite).
+
 For `localghost run`, Django needs its generated `<name>.localhost` in
 `ALLOWED_HOSTS` and, when applicable, CSRF trusted origins. Vite HTTP, HMR, and
 WebSocket traffic use the same bridge, and pass through the loopback relay

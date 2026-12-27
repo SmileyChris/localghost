@@ -13,6 +13,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -92,6 +93,32 @@ def load_state() -> TailscaleState | None:
         )
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise TailscaleError(f"invalid saved Tailscale state in {path}: {exc}") from exc
+
+
+# Vite 6.1 and later adds these to the hosts a project allows.
+VITE_ALLOWED_HOSTS = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
+
+
+def application_environment(hostnames: Iterable[str]) -> dict[str, str]:
+    """This process's environment, with Vite told of the tailnet names.
+
+    Vite answers `.localhost` names but refuses any other it wasn't given.
+    `hostnames` are without their suffix. Only they are allowed, never the whole
+    suffix, as that can be a public domain where anyone could own a name.
+    """
+    environment = os.environ.copy()
+    try:
+        state = load_state()
+    except TailscaleError:
+        state = None
+    if state is not None:
+        hosts = environment.get(VITE_ALLOWED_HOSTS, "").split(",")
+        # The leading dot allows the name itself and any below it.
+        hosts += [f".{hostname}.{state.suffix}" for hostname in hostnames]
+        allowed = dict.fromkeys(host.strip() for host in hosts if host.strip())
+        if allowed:
+            environment[VITE_ALLOWED_HOSTS] = ",".join(allowed)
+    return environment
 
 
 def save_state(state: TailscaleState) -> None:

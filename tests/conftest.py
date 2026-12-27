@@ -65,8 +65,8 @@ def _foreground_compose_through_subprocess_run(monkeypatch):
     """Send a foreground `compose up` where tests fake it, not to real Docker."""
     monkeypatch.setattr(
         "localghost.cli.attached_compose_up",
-        lambda command, *, cwd: subprocess.run(
-            command, cwd=cwd, check=False
+        lambda command, *, cwd, env: subprocess.run(
+            command, cwd=cwd, env=env, check=False
         ).returncode,
     )
 

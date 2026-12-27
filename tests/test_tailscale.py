@@ -1778,7 +1778,7 @@ def test_compose_run_pins_the_tailnet_origin_too(monkeypatch, tmp_path) -> None:
         lambda *args, **kwargs: SimpleNamespace(returncode=0),
     )
 
-    cli_module._run_compose(tmp_path, "demo", False)
+    cli_module._run_compose(tmp_path, "demo", False, model={})
     assert pins["url"] == "https://demo.localhost"
     assert pins["secondary_url"] == "https://demo.tail1234"
 

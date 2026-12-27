@@ -368,10 +368,13 @@ def serve(spec: dict[str, object]) -> int:
     # A failure to start has only the first client to tell; don't outrun it.
     server.greeted.wait(_FIRST_CLIENT_SECONDS)
 
-    def spawn(launch: list[str], *, cwd: Path) -> subprocess.Popen[bytes]:
+    def spawn(
+        launch: list[str], *, cwd: Path, env: dict[str, str]
+    ) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             launch,
             cwd=cwd,
+            env=env,
             stdin=terminal,
             stdout=terminal,
             stderr=terminal,

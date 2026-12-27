@@ -225,6 +225,9 @@ framework will answer to, which origins it trusts for state-changing
 requests, and how it learns that the original request was HTTPS when the
 connection it sees is not.
 
+Vite answers any `.localhost` name. On a shared hub it also has to be told the
+[tailnet name](tailscale.md#vite), which `localghost run` does.
+
 ## Client addresses
 
 The connection an application sees always comes from the hub's side —

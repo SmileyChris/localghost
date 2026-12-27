@@ -33,6 +33,10 @@ CSRF_TRUSTED_ORIGINS = ["http://*.localhost", "https://*.localhost"]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 ```
 
+Vite allows `.localhost`. If it refuses the tailnet name, run
+`{localghost} restart NAME --detach`. In Compose, first add `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:` to the
+service's `environment:`, with no value.
+
 If browsing works but forms return 403, `CSRF_TRUSTED_ORIGINS` is missing.
 
 ## Is it DNS or a proxy?

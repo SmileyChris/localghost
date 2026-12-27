@@ -40,6 +40,7 @@ from .misplaced import (
     relay_target,
     shown_address,
 )
+from .tailscale import application_environment
 
 # On a bridge whose application is not to be shared.
 KEPT_OFF_TAILNET = f"{TAILNET_LABEL}=false"
@@ -72,6 +73,9 @@ class RunPlan:
         if self.app_port is None:
             return self.command
         return (*isolation(self.port, self.app_port), *self.command)
+
+    def environment(self) -> dict[str, str]:
+        return application_environment(() if self.tailnet is False else (self.name,))
 
 
 SUPPORTED_TYPES = (
@@ -1075,6 +1079,7 @@ def execute(
                 child = (spawn or _spawn_in_own_session)(
                     list(plan.launch),
                     cwd=plan.working_directory or cwd or Path.cwd(),
+                    env=plan.environment(),
                 )
             except OSError as exc:
                 raise click.ClickException(
@@ -1141,9 +1146,9 @@ def execute(
 
 
 def _spawn_in_own_session(
-    launch: list[str], *, cwd: Path
+    launch: list[str], *, cwd: Path, env: dict[str, str]
 ) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(launch, cwd=cwd, start_new_session=True)
+    return subprocess.Popen(launch, cwd=cwd, env=env, start_new_session=True)
 
 
 def _unreachable_message(plan: RunPlan, found: ports.Listener) -> str:
@@ -1342,7 +1347,9 @@ def _signal_group(pid: int, signum: int) -> None:
         os.killpg(pid, signum)
 
 
-def attached_compose_up(command: list[str], *, cwd: Path) -> int | None:
+def attached_compose_up(
+    command: list[str], *, cwd: Path, env: dict[str, str]
+) -> int | None:
     """Run `docker compose up` attached; its status, or None if detached.
 
     It gets its own session so its group can be signalled apart from this
@@ -1370,7 +1377,7 @@ def attached_compose_up(command: list[str], *, cwd: Path) -> int | None:
         child = subprocess.Popen(
             command,
             cwd=cwd,
-            env={**os.environ, "COMPOSE_MENU": "0"},
+            env={**env, "COMPOSE_MENU": "0"},
             start_new_session=True,
         )
         return _wait_for_compose(child, terminal)

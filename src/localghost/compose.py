@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,33 @@ def services_on_tailnet(model: dict[str, Any]) -> list[str]:
         # Read as the hub's provider does: anything but a plain yes is a no.
         if labels.get(TAILNET_LABEL, "true").strip().lower() in ("true", "1")
     ]
+
+
+def hostnames_on_tailnet(model: dict[str, Any]) -> list[str]:
+    """The `.localhost` names those services are routed at, without the suffix."""
+    routed = _routed_labels(model)
+    return list(
+        dict.fromkeys(
+            hostname
+            for service in services_on_tailnet(model)
+            for key, value in routed[service].items()
+            if key.endswith(".rule")
+            for hostname in re.findall(r"`([a-z0-9.-]+)\.localhost`", value.lower())
+        )
+    )
+
+
+def vite_services_without(model: dict[str, Any], variable: str) -> list[str]:
+    """Shared services that look like Vite and aren't passed `variable`."""
+    found = []
+    for name in services_on_tailnet(model):
+        service = model["services"][name]
+        words = [service.get("command"), service.get("entrypoint")]
+        looks_like_vite = "vite" in str(words) or 5173 in declared_ports(service)
+        # Compose lists a variable it passes through even while it is unset.
+        if looks_like_vite and variable not in (service.get("environment") or {}):
+            found.append(name)
+    return found
 
 
 def hostname_on_tailnet(model: dict[str, Any], hostname: str) -> bool:

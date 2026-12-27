@@ -48,10 +48,12 @@ from .attach import (
 from .compose import (
     TAILNET_LABEL,
     hostname_on_tailnet,
+    hostnames_on_tailnet,
     resolve_compose,
     routed_services,
     routing_problem,
     services_on_tailnet,
+    vite_services_without,
 )
 from .config import (
     CONFIG_NAME,
@@ -137,9 +139,11 @@ from .tailscale import (
     MACHINES_CONSOLE_URL,
     OAUTH_CONSOLE_URL,
     POLICY_CONSOLE_URL,
+    VITE_ALLOWED_HOSTS,
     TailnetHub,
     TailscaleError,
     TailscaleState,
+    application_environment,
     tag_in_use,
     tailnet_hubs,
 )
@@ -2622,6 +2626,7 @@ def _run(
                 resolved.root,
                 resolved.name,
                 detach,
+                model=model,
                 status_bar=not no_status_bar,
                 shared=shared,
                 routed=routed,
@@ -3207,6 +3212,7 @@ def _detach_host(plan: RunPlan, cwd: Path) -> None:
             child = subprocess.Popen(
                 scope.own_scope(command, plan.name),
                 cwd=plan.working_directory or cwd,
+                env=plan.environment(),
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -3369,6 +3375,7 @@ def _run_compose(
     project: str,
     detach: bool,
     *,
+    model: dict[str, object],
     status_bar: bool = True,
     shared: bool = True,
     routed: tuple[str, ...] = (),
@@ -3382,6 +3389,7 @@ def _run_compose(
         command.append("--no-recreate")
     if detach:
         command.append("--detach")
+    environment = application_environment(hostnames_on_tailnet(model))
     detachable = not detach and detach_key_available()
     # A foreground stack is recorded for as long as `up` holds the terminal.
     foreground = (
@@ -3425,15 +3433,18 @@ def _run_compose(
         info(f"Public URL: {public_origin}")
         if shared:
             _report_tailnet_origin(project)
+        _explain_vite_hosts(model)
         if detachable:
             info("Press Ctrl+Z to detach and leave it running.")
         bar.status("starting")
         status: int | None
         try:
             status = (
-                subprocess.run(command, cwd=cwd, check=False).returncode
+                subprocess.run(
+                    command, cwd=cwd, env=environment, check=False
+                ).returncode
                 if detach
-                else attached_compose_up(command, cwd=cwd)
+                else attached_compose_up(command, cwd=cwd, env=environment)
             )
         finally:
             if foreground is not None:
@@ -3450,7 +3461,9 @@ def _run_compose(
             # releasing the bar can fail, and this must already have happened.
             with suppress(OSError):
                 bar.status("detaching")
-            problem = _settle_detached_compose(cwd, project, command, routed)
+            problem = _settle_detached_compose(
+                cwd, project, command, routed, environment
+            )
             if partial is not None:
                 discard_session(partial)
     if status is None:
@@ -3484,7 +3497,11 @@ def _record_detached_compose(
 
 
 def _settle_detached_compose(
-    cwd: Path, project: str, command: list[str], routed: tuple[str, ...]
+    cwd: Path,
+    project: str,
+    command: list[str],
+    routed: tuple[str, ...],
+    environment: dict[str, str],
 ) -> str | None:
     """Hand a stack whose client has gone over to the background.
 
@@ -3494,7 +3511,12 @@ def _settle_detached_compose(
     _record_detached_compose(cwd, project, routed)
     registry.update(project, detached=True)
     settled = subprocess.run(
-        [*command, "--detach"], cwd=cwd, check=False, capture_output=True, text=True
+        [*command, "--detach"],
+        cwd=cwd,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
     )
     return settled.stderr.strip() if settled.returncode else None
 
@@ -3662,6 +3684,21 @@ def _report_tailnet_origin(hostname: str, *, err: bool = False) -> None:
         return
     if state is not None:
         info(f"Tailnet URL: {_tailnet_url(state, hostname)}", err=err)
+
+
+def _explain_vite_hosts(model: dict[str, object]) -> None:
+    """Say how a Compose service running Vite can answer at its tailnet name.
+
+    `run` sets the variable, but a container only sees what its service lists.
+    """
+    if _tailnet_origin("") is None:
+        return
+    for service in vite_services_without(model, VITE_ALLOWED_HOSTS):
+        info(
+            f"If Vite in '{service}' refuses the tailnet name, add "
+            f"`{VITE_ALLOWED_HOSTS}:` to its `environment:`, with no value; "
+            "`run` fills it in."
+        )
 
 
 def _session_tailnet_origin(session: Session) -> str | None:

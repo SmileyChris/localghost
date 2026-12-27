@@ -239,6 +239,26 @@ teammate without a sign-in of its own. See
 [Tailnet identity](integrating-applications.md#tailnet-identity) for the
 values, tagged devices, and what to trust.
 
+### Vite
+
+Vite refuses host names it wasn't told about, with `403` and "This host is not
+allowed". While the hub is shared, `localghost run` tells it the application's
+tailnet name through `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`, which Vite 6.1
+and later adds to the project's own `server.allowedHosts`. `localghost restart`
+an application that was running before you shared the hub or changed its suffix.
+
+A container only sees the variables its service lists, so a Compose service
+running Vite needs this once, with no value:
+
+```yaml
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:
+```
+
+`localghost run` fills it in, and says so if the line is missing. A plain
+`docker compose up` leaves it unset, as it is for anyone who isn't sharing a hub.
+For an older Vite, add the name to `server.allowedHosts` instead.
+
 ## Keep an application off the tailnet
 
 Sharing the hub shares every application on it. To keep one on this machine, set

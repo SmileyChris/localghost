@@ -32,6 +32,10 @@ time.sleep(30)
 """
 
 
+def _attached(command: list[str], cwd: Path) -> int | None:
+    return runner.attached_compose_up(command, cwd=cwd, env=dict(os.environ))
+
+
 @pytest.fixture
 def client(tmp_path: Path) -> tuple[list[str], Path]:
     out = tmp_path / "client"
@@ -73,7 +77,7 @@ def test_ctrl_z_hangs_up_the_client_and_reports_a_detach(
     write = _use_key_pipe(monkeypatch)
     _when_ready(out, lambda: os.write(write, b"\x1a"))
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) is None
+    assert _attached(command, tmp_path) is None
     assert out.read_text() == "SIGHUP"
 
 
@@ -89,14 +93,14 @@ def test_other_keys_do_not_detach(client, tmp_path, monkeypatch) -> None:
 
     _when_ready(out, press_then_stop)
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) == 130
+    assert _attached(command, tmp_path) == 130
 
 
 def test_ctrl_c_reaches_the_clients_whole_group(client, tmp_path) -> None:
     command, out = client
     _when_ready(out, lambda: os.kill(os.getpid(), signal.SIGINT))
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) == 130
+    assert _attached(command, tmp_path) == 130
     assert out.read_text() == "SIGINT"
 
 
@@ -104,7 +108,7 @@ def test_sigterm_stops_rather_than_detaches(client, tmp_path) -> None:
     command, out = client
     _when_ready(out, lambda: os.kill(os.getpid(), signal.SIGTERM))
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) == 128 + signal.SIGTERM
+    assert _attached(command, tmp_path) == 128 + signal.SIGTERM
     assert out.read_text() == "SIGTERM"
 
 
@@ -113,7 +117,7 @@ def test_hangup_from_a_terminal_detaches(client, tmp_path, monkeypatch) -> None:
     _use_key_pipe(monkeypatch)
     _when_ready(out, lambda: os.kill(os.getpid(), signal.SIGHUP))
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) is None
+    assert _attached(command, tmp_path) is None
     assert out.read_text() == "SIGHUP"
 
 
@@ -125,7 +129,7 @@ def test_a_second_hangup_cannot_end_the_handover(
     previous = signal.getsignal(signal.SIGHUP)
     _when_ready(out, lambda: os.kill(os.getpid(), signal.SIGHUP))
     try:
-        assert runner.attached_compose_up(command, cwd=tmp_path) is None
+        assert _attached(command, tmp_path) is None
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, previous)
@@ -135,20 +139,20 @@ def test_hangup_without_a_terminal_stops(client, tmp_path) -> None:
     command, out = client
     _when_ready(out, lambda: os.kill(os.getpid(), signal.SIGHUP))
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) == 128 + signal.SIGHUP
+    assert _attached(command, tmp_path) == 128 + signal.SIGHUP
     assert out.read_text() == "SIGINT"
 
 
 def test_the_clients_own_exit_status_is_returned(tmp_path) -> None:
     command = [sys.executable, "-c", "raise SystemExit(3)"]
 
-    assert runner.attached_compose_up(command, cwd=tmp_path) == 3
+    assert _attached(command, tmp_path) == 3
 
 
 def test_handlers_are_restored_afterwards(tmp_path) -> None:
     before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGHUP)}
 
-    runner.attached_compose_up([sys.executable, "-c", ""], cwd=tmp_path)
+    _attached([sys.executable, "-c", ""], tmp_path)
 
     assert {s: signal.getsignal(s) for s in before} == before
 
@@ -165,7 +169,7 @@ def test_the_compose_menu_is_off_and_the_client_has_its_own_session(
 
     monkeypatch.setattr(runner.subprocess, "Popen", spy)
 
-    runner.attached_compose_up([sys.executable, "-c", ""], cwd=tmp_path)
+    _attached([sys.executable, "-c", ""], tmp_path)
 
     assert captured["env"]["COMPOSE_MENU"] == "0"
     assert captured["start_new_session"] is True
@@ -197,7 +201,7 @@ def test_detaching_records_a_detached_session(
     compose_project, monkeypatch, tmp_path, capsys
 ) -> None:
     monkeypatch.setattr(
-        cli_module, "attached_compose_up", lambda command, *, cwd: None
+        cli_module, "attached_compose_up", lambda command, **kwargs: None
     )
     registry.record(
         "demo",
@@ -207,7 +211,7 @@ def test_detaching_records_a_detached_session(
         flags=registry.RunFlags(type="compose"),
     )
 
-    cli_module._run_compose(tmp_path, "demo", False)
+    cli_module._run_compose(tmp_path, "demo", False, model={})
 
     recorded = sessions()
     assert [(s.name, s.detached, s.pid) for s in recorded] == [("demo", True, None)]
@@ -227,7 +231,7 @@ def test_a_failed_converge_is_reported_but_the_session_stays(
     compose_project, monkeypatch, tmp_path, capsys
 ) -> None:
     monkeypatch.setattr(
-        cli_module, "attached_compose_up", lambda command, *, cwd: None
+        cli_module, "attached_compose_up", lambda command, **kwargs: None
     )
     monkeypatch.setattr(
         cli_module.subprocess,
@@ -237,7 +241,7 @@ def test_a_failed_converge_is_reported_but_the_session_stays(
         ),
     )
 
-    cli_module._run_compose(tmp_path, "demo", False)
+    cli_module._run_compose(tmp_path, "demo", False, model={})
 
     assert [s.detached for s in sessions()] == [True]
     captured = capsys.readouterr()
@@ -258,10 +262,10 @@ def test_a_closed_terminal_still_leaves_a_detached_session(
 
     monkeypatch.setattr(cli_module.statusbar, "pinned", pinned)
     monkeypatch.setattr(
-        cli_module, "attached_compose_up", lambda command, *, cwd: None
+        cli_module, "attached_compose_up", lambda command, **kwargs: None
     )
 
-    cli_module._run_compose(tmp_path, "demo", False)
+    cli_module._run_compose(tmp_path, "demo", False, model={})
 
     assert [s.detached for s in sessions()] == [True]
 
@@ -270,11 +274,11 @@ def test_a_stopped_foreground_run_leaves_no_session(
     compose_project, monkeypatch, tmp_path
 ) -> None:
     monkeypatch.setattr(
-        cli_module, "attached_compose_up", lambda command, *, cwd: 130
+        cli_module, "attached_compose_up", lambda command, **kwargs: 130
     )
 
     with pytest.raises(cli_module.click.exceptions.Exit) as stopped:
-        cli_module._run_compose(tmp_path, "demo", False)
+        cli_module._run_compose(tmp_path, "demo", False, model={})
 
     assert stopped.value.exit_code == 130
     assert sessions() == []
@@ -320,7 +324,7 @@ def test_cli_run_stops_cleanly_on_ctrl_c(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(cli_module, "_check_compose_routing", lambda *a: None)
     monkeypatch.setattr(cli_module, "_run_proxy", lambda *a, **k: None)
     monkeypatch.setattr(
-        cli_module, "attached_compose_up", lambda command, *, cwd: 130
+        cli_module, "attached_compose_up", lambda command, **kwargs: 130
     )
 
     result = CliRunner().invoke(
