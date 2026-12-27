@@ -5,6 +5,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.10.0] - 2026-12-28
+
 ### Added
 
 - `localghost guide` prints a short offline guide for AI agents: the workflow,
