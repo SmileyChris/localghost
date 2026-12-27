@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -693,7 +693,11 @@ def _check_compose_restart(
         **{key: overrides[key] for key in _RESOLVED_BY},
     )
     if resolved.selected_type == "compose":
-        _checked_compose_project(resolved, bool(overrides["detach"]), quiet=True)
+        project, model = _checked_compose_project(
+            resolved, bool(overrides["detach"]), quiet=True
+        )
+        if resolved.tailnet is False:
+            _check_none_left_shared(project, model, partial=False)
 
 
 _RESOLVED_BY = ("name", "selected_type", "root", "port", "config")
@@ -2598,17 +2602,10 @@ def _run(
         partial = _partly_running(project, resolved.root, routed)
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
-        exposed: list[str] = []
+        if partial is not None or resolved.tailnet is False:
+            _check_none_left_shared(project, model, partial=partial is not None)
         if partial is not None:
             info(f"{project} is only partly running; starting the rest of it.")
-            # What is up keeps its labels until it is recreated, which can't wait
-            # for one that isn't to be shared any more.
-            private = set(model.get("services") or {}) - set(
-                services_on_tailnet(model)
-            )
-            exposed = sorted(private & session_records.shared_services(project))
-            if exposed:
-                info(f"Recreating {', '.join(exposed)}, to end its tailnet sharing.")
         elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
@@ -2625,7 +2622,6 @@ def _run(
                 shared=shared,
                 routed=routed,
                 partial=partial,
-                exposed=exposed,
             )
         return
     plan = resolved.plan
@@ -3309,6 +3305,36 @@ def _check_kept_off_tailnet(model: dict[str, object]) -> None:
         )
 
 
+def _check_none_left_shared(
+    project: str, model: dict[str, object], *, partial: bool
+) -> None:
+    """Refuse to start around containers that would stay on the tailnet.
+
+    A container keeps the labels it was made with. `up` replaces one that has
+    changed, except when completing a `partial` project, which leaves every one
+    as it is; and it never touches one whose service has left the Compose file.
+    """
+    services = model.get("services") or {}
+    wanted = services_on_tailnet(model)
+    left = session_records.shared_containers(project)
+    removed = [
+        item.name for item in left if item.running and item.service not in services
+    ]
+    if removed:
+        raise click.ClickException(
+            f"{' and '.join(removed)} still shares a service with your tailnet that "
+            f"is no longer in the Compose file; remove it with: docker rm --force "
+            f"{' '.join(removed)}"
+        )
+    kept = {item.service for item in left if item.service in services} - set(wanted)
+    if partial and kept:
+        raise click.ClickException(
+            f"{' and '.join(sorted(kept))} would still be shared with your tailnet, "
+            f"as its container was made before that changed; replace it with: "
+            f"{COMMAND} restart {project}"
+        )
+
+
 def _run_compose(
     cwd: Path,
     project: str,
@@ -3318,13 +3344,8 @@ def _run_compose(
     shared: bool = True,
     routed: tuple[str, ...] = (),
     partial: Session | None = None,
-    exposed: Sequence[str] = (),
 ) -> None:
-    """`partial` is the session of what already runs of it.
-
-    That stays up as it is, but for the services in `exposed`: they run with
-    labels that share them, though the Compose file no longer does.
-    """
+    """`partial` is the session of what already runs of it, which stays up."""
     title()
     public_origin = _proxy_origin(project)
     command = ["docker", "compose", "--project-name", project, "up"]
@@ -3365,28 +3386,19 @@ def _run_compose(
         # The hub has to be reconciled before the application comes up,
         # otherwise a foreground `compose up` blocks before anything can
         # route to it.
-        _run_proxy("up", https_enabled=_https_configured())
+        try:
+            _run_proxy("up", https_enabled=_https_configured())
+        except BaseException:
+            if foreground is not None:
+                # What runs already would make it look like a live session.
+                discard_session(foreground)
+            raise
         info(f"Public URL: {public_origin}")
         if shared:
             _report_tailnet_origin(project)
         if detachable:
             info("Press Ctrl+Z to detach and leave it running.")
         bar.status("starting")
-        if exposed:
-            # On their own and first, so that nothing else is recreated with them.
-            recreated = subprocess.run(
-                [
-                    "docker", "compose", "--project-name", project,
-                    "up", "--detach", "--no-deps", *exposed,
-                ],
-                cwd=cwd,
-                check=False,
-            )  # fmt: skip
-            if recreated.returncode:
-                raise click.ClickException(
-                    f"{', '.join(exposed)} could not be recreated, so the tailnet "
-                    "may still reach it"
-                )
         status: int | None
         try:
             status = (

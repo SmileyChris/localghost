@@ -32,6 +32,8 @@ uses [Semantic Versioning](https://semver.org/).
   any application by asking the gateway for its `.localhost` name, and the hub's
   local page, with project folders, by asking for its address. If a device relies
   on a `.localhost` name, such as from its hosts file, use the suffix instead.
+- A tailnet suffix can't start with `localhost`, as those names never leave a
+  machine.
 - `run` says when a plain `docker compose` command would use a different project,
   such as with a `name:` in the Compose file. Each has its own volumes, so data
   could seem to be missing. The project `run` uses hasn't changed.

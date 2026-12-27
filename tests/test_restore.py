@@ -598,6 +598,8 @@ def partial(tmp_path, monkeypatch) -> dict:
     }
 
     def run(command, **options):
+        if "--no-trunc" in command:
+            return CompletedProcess(command, 0, "", "")
         if command[:3] == ["docker", "ps", "--all"]:
             return CompletedProcess(command, 0, "\n".join(found["rows"]), "")
         if command[:2] == ["docker", "compose"] and "ps" in command:
@@ -645,25 +647,59 @@ def test_what_runs_of_a_project_stays_on_record_if_the_rest_cannot_start(
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
-PRIVATE = {"traefik.enable": "true", "io.localghost.tailnet": "false"}
+def _shared(*rows: tuple[str, bool]) -> list[store.Shared]:
+    return [store.Shared(f"shop-{name}-1", name, running) for name, running in rows]
 
 
-@pytest.mark.parametrize("labels", [PRIVATE, {}])
-def test_completing_a_project_takes_off_the_tailnet_what_no_longer_belongs(
-    partial, monkeypatch, labels
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize(
+    "labels", [{"traefik.enable": "true", "io.localghost.tailnet": "false"}, {}]
+)
+def test_a_project_is_not_completed_around_what_would_stay_shared(
+    partial, monkeypatch, labels, running
 ) -> None:
+    """Up or down: completing starts a stopped container as it was made."""
     partial["model"]["services"]["api"] = {"labels": labels}
-    monkeypatch.setattr(store, "shared_services", lambda project: {"api", "web"})
+    monkeypatch.setattr(
+        store, "shared_containers", lambda _: _shared(("api", running), ("web", False))
+    )
 
     result = _restart_shop()
 
-    assert "Recreating api, to end its tailnet sharing." in result.output
-    up = ["docker", "compose", "--project-name", "shop", "up"]
-    # Only that one: nothing else that is up may be replaced.
-    assert partial["ups"] == [
-        [*up, "--detach", "--no-deps", "api"],
-        [*up, "--no-recreate", "--detach"],
-    ]
+    assert result.exit_code == 1
+    assert "api would still be shared with your tailnet" in result.output
+    assert "replace it with: localghost restart shop" in result.output
+    assert partial["ups"] == []
+    assert [item.id for item in store.sessions()] == [partial["old"].id]
+
+
+def test_a_shared_container_of_a_removed_service_is_pointed_out(
+    partial, monkeypatch
+) -> None:
+    folder = Path(partial["old"].cwd)
+    monkeypatch.setattr(store, "shared_containers", lambda _: _shared(("old", True)))
+    monkeypatch.setattr(cli_module, "_check_kept_off_tailnet", lambda model: None)
+    monkeypatch.setattr(cli_module, "stop_session", lambda _: pytest.fail("stopped"))
+    (folder / ".localghost.toml").write_text("[run]\ntailnet = false\n")
+
+    for command in (["run", "-C", str(folder)], ["restart", "shop", "--detach"]):
+        result = CliRunner().invoke(cli, command)
+
+        assert result.exit_code == 1
+        assert "remove it with: docker rm --force shop-old-1" in result.output
+    assert partial["ups"] == []
+
+
+def test_a_hub_that_fails_leaves_no_foreground_session(partial, monkeypatch) -> None:
+    def no_hub(*args, **options):
+        raise click.ClickException("Docker is not running")
+
+    monkeypatch.setattr(cli_module, "_run_proxy", no_hub)
+
+    result = CliRunner().invoke(cli, ["run", "-C", partial["old"].cwd])
+
+    assert result.exit_code == 1
+    assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
 def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
@@ -672,7 +708,7 @@ def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
     run = store.subprocess.run
 
     def fail(command, **options):
-        if command[:2] == ["docker", "ps"] and "--all" not in command:
+        if "--no-trunc" in command:
             return CompletedProcess(command, 1, "", "timed out")
         return run(command, **options)
 
@@ -681,7 +717,7 @@ def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
     result = _restart_shop()
 
     assert result.exit_code == 1
-    assert "Docker could not say which services of shop are shared" in result.output
+    assert "Docker could not say which containers of shop are shared" in result.output
     assert partial["ups"] == []
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
@@ -696,10 +732,12 @@ def test_a_running_service_is_shared_unless_its_label_says_not(
     monkeypatch.setattr(
         store.subprocess,
         "run",
-        lambda command, **o: CompletedProcess(command, 0, f"web\t{label}\n", ""),
+        lambda command, **o: CompletedProcess(
+            command, 0, f"shop-web-1\trunning\tweb\t{label}\n", ""
+        ),
     )
 
-    assert store.shared_services("shop") == ({"web"} if shared else set())
+    assert store.shared_containers("shop") == (_shared(("web", True)) if shared else [])
 
 
 def test_losing_docker_does_not_lose_track_of_what_was_running(

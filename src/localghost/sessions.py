@@ -359,21 +359,30 @@ def on_tailnet(session: Session) -> bool:
     """Whether a running session's own labels let the tailnet reach it."""
     if session.mode != "compose":
         return f"{TAILNET_LABEL}=false" not in session.bridge_yaml
-    return bool(shared_services(str(session.project)))
+    return any(item.running for item in shared_containers(str(session.project)))
 
 
-def shared_services(project: str) -> set[str]:
-    """The routed services now running whose labels let the tailnet reach them.
+@dataclass(frozen=True)
+class Shared:
+    """A container whose labels let the tailnet reach it while it runs."""
+
+    name: str
+    service: str
+    running: bool
+
+
+def shared_containers(project: str) -> list[Shared]:
+    """A project's containers, up or not, that are labelled to be shared.
 
     Fails if Docker can't say, which is no reason to think there are none.
     """
     result = subprocess.run(
         [
-            "docker", "ps",
+            "docker", "ps", "--all", "--no-trunc",
             "--filter", f"label=com.docker.compose.project={project}",
             "--filter", "label=traefik.enable=true",
             "--format",
-            '{{.Label "com.docker.compose.service"}}'
+            '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.service"}}'
             f'\t{{{{.Label "{TAILNET_LABEL}"}}}}',
         ],
         check=False,
@@ -382,16 +391,16 @@ def shared_services(project: str) -> set[str]:
     )  # fmt: skip
     if result.returncode:
         raise click.ClickException(
-            f"Docker could not say which services of {project} are shared: "
+            f"Docker could not say which containers of {project} are shared: "
             f"{(result.stderr or '').strip()}"
         )
-    rows = [line.partition("\t") for line in result.stdout.splitlines()]
-    return {
-        service
-        for service, _, label in rows
+    rows = [line.split("\t") for line in result.stdout.splitlines()]
+    return [
+        Shared(name, service, state == "running")
+        for name, state, service, label in rows
         # Read as the hub's provider does; without the label it is shared.
         if label.strip().lower() in ("", "true", "1")
-    }
+    ]
 
 
 def state(session: Session) -> str | None:
