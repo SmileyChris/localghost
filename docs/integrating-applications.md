@@ -78,6 +78,10 @@ The router's explicit `service` label avoids implicit association. The explicit
 load-balancer port remains deterministic if the image or Compose definition
 later exposes another port.
 
+If the hub is [shared with a tailnet](tailscale.md), so is every service it
+routes to. Add `"io.localghost.tailnet=false"` to a service's labels to keep it on
+this machine.
+
 ## Secondary services
 
 Secondary web interfaces follow `<service>.<project>.localhost`. For a Mailpit

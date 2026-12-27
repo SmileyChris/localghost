@@ -11,9 +11,27 @@ uses [Semantic Versioning](https://semver.org/).
   the rules, and an `AGENTS.md` snippet that points future agents at it.
   `localghost guide TOPIC` covers `run`, `save`, `compose`, `forward` and
   `troubleshoot`. `localghost --help` mentions it.
+- `localghost sessions restore` brings back the background applications, Compose
+  projects and forwards that were running when this machine last went down.
+  What had already stopped stays stopped. The first `run`, `status` or
+  `sessions` command after a restart says what is missing, and `status` keeps
+  listing it. It works from the first restart after this upgrade.
+- `restart` and `sessions stop` take several names. `restart A B` starts each in
+  the background, carries on past a failure, and reports on them all.
+- `status` and `sessions list` show whether each running application answers at
+  its URL, and how long it has been up. A Compose project with a routed service
+  down shows as `partly running`, and `run` starts the rest of it. In `--json`
+  these are `health`, `up_since` and `restorable`.
+- `tailnet = false` in `.localghost.toml` keeps an application off the tailnet
+  while the hub is shared. For a Compose service it is the label
+  `io.localghost.tailnet=false`, which `save` writes when the setting is there.
 
 ### Changed
 
+- Tailnet devices are only given names under the tailnet suffix. They could reach
+  any application by asking the gateway for its `.localhost` name, and the hub's
+  local page, with project folders, by asking for its address. If a device relies
+  on a `.localhost` name, such as from its hosts file, use the suffix instead.
 - `run` says when a plain `docker compose` command would use a different project,
   such as with a `name:` in the Compose file. Each has its own volumes, so data
   could seem to be missing. The project `run` uses hasn't changed.
@@ -26,6 +44,9 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `sessions` no longer mistakes another program for an application whose process
+  ID it was given, which is most likely after a restart. `sessions stop` could
+  then have stopped that program.
 - A detached application that listens on the wrong port is explained in its log
   after ten seconds, where there was only a ghost page and an empty log. This
   needs a native Linux Docker daemon.

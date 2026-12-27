@@ -132,7 +132,10 @@ or `--detach` picks the other way, so `restart <name> --foreground` brings a
 background app into this terminal. A project running in the foreground of another terminal is
 stopped and taken over here after you confirm; without a terminal to confirm
 on, `restart` refuses and prints the `sessions stop` command instead. `<name>`
-can also be a session ID.
+can also be a session ID. Give several to restart them all in the background.
+After a restart of the machine itself, `uvx localghost sessions restore`
+[brings back](running-host-apps.md#after-this-machine-restarts) whatever was
+running.
 
 Bare `uvx localghost restart` restarts the remembered project containing the
 current directory. Outside one, on a terminal, it opens an interactive picker:
@@ -150,15 +153,32 @@ its caller instead.
 running, and how:
 
 ```text
-synthesis.localhost  running  detached    ~/dev/synthesis
-gulch.localhost      running  foreground  ~/dev/lab/gulch
-oasis.localhost      stopped              ~/dev/oasis
+synthesis.localhost  running  detached    responding, up 3 hours       ~/dev/synthesis
+gulch.localhost      running  foreground  not responding, up 1 minute  ~/dev/lab/gulch
+oasis.localhost      stopped                                           ~/dev/oasis
 ```
 
 `--running` or `--stopped` lists only projects in that state. Bare
 `uvx localghost` shows just the five most recently started stopped projects
 whose directories still exist, since running ones already appear under its
 active routes.
+
+### How each application is doing
+
+`uvx localghost sessions` and `uvx localghost status` ask every running
+application for its front page, through the hub, and say what came back:
+
+| Shown | Meaning |
+|-------|---------|
+| `responding` | It answered. Any answer of its own counts, including a redirect, a 404 or an error page. |
+| `starting` | Nothing answers yet, and it started less than 30 seconds ago. |
+| `slow to respond` | It took the request but hadn't answered after two seconds. Development servers often build their first page only when asked for it. |
+| `not responding` | Nothing answers at its URL, or it answers 502, 503 or 504. See `uvx localghost sessions logs <name>`. |
+| `partly running` | A Compose project with a service the hub routes to that isn't up. `uvx localghost run` in its folder starts the rest. |
+
+Beside that is how long it has been up, counted from when localghost last
+started it or from when the machine did. Without a running hub only that is
+shown.
 
 The commands on a ghost page are click-to-copy.
 

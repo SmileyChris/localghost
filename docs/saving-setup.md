@@ -57,6 +57,9 @@ uvx localghost save --run
 uvx localghost save --port 8080 --run -- ./server --port 8080
 ```
 
+Settings with no option here, such as `tailnet`, go into the file by hand. Saving
+again keeps them.
+
 `save` uses the same resolver as `run`, applying saved settings, project
 detection, command validation, and port selection in the same order. If no
 runnable type can be detected, `save` reports the same error as `run` instead
@@ -107,7 +110,10 @@ The saved override:
 - adds the external `localghost` network;
 - explicitly opts the service into Traefik;
 - creates project-scoped HTTP and HTTPS routers;
-- selects an explicit container port; and
+- selects an explicit container port;
+- labels the service to be [kept off the
+  tailnet](tailscale.md#keep-an-application-off-the-tailnet) if
+  `.localghost.toml` says `tailnet = false`; and
 - leaves every other service unchanged.
 
 ### Projects that already have an override

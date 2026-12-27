@@ -78,7 +78,9 @@ Its dashboard is at [http://traefik.localhost](http://traefik.localhost).
 
 Add `--detach` to `run` to keep an application going in the background, then
 use `sessions`, `sessions logs NAME -f`, `sessions attach NAME`, `restart NAME`, and
-`sessions stop NAME` to manage it.
+`sessions stop NAME` to manage it. `sessions` shows every project and whether it
+is responding. After you restart your machine, `sessions restore` brings back
+everything that was running.
 
 Already running the server yourself, from a debugger or another tool? Use
 `localghost forward NAME PORT` to give its port a hostname:

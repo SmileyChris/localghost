@@ -56,9 +56,12 @@ Host services such as a local database are then not on 127.0.0.1, and only the
 {localghost} sessions list --running     # --json for details
 {localghost} sessions logs NAME         # -f never returns by itself
 {localghost} restart NAME --detach      # after changing config or dependencies
-{localghost} sessions stop NAME
+{localghost} sessions stop NAME         # both take several names
 ```
 
+- `sessions list` says `responding`, `starting` or `not responding` for each app.
+- If localghost says apps were running before this machine restarted, tell the
+  user. `{localghost} sessions restore` starts them all, so run it only if asked.
 - Host logs keep earlier runs, so read the end. `sessions stop` ends access to
   them, so read them first.
 - `sessions stop` keeps the project, so `restart` can start it again;

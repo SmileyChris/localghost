@@ -24,8 +24,10 @@ port = 8000
 command = ["just", "dev", "{port}"]
 ```
 
-Keys: `type`, `name`, `root`, `port`, `command`, `isolate`. All are optional,
-but `command` needs `port` or `type`. An unknown key is an error.
+Keys: `type`, `name`, `root`, `port`, `command`, `isolate`, `tailnet`. All are
+optional, but `command` needs `port` or `type`. An unknown key is an error. Write
+`tailnet = false` by hand to keep the app off the user's tailnet when the hub is
+shared; `restart` applies it.
 
 - The port is saved too. A saved port that is busy makes `run` fail, except for a
   command with `{port}`, which moves to the next free one. If a detected

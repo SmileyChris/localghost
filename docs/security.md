@@ -160,6 +160,16 @@ does not publish a LAN or public host port. It does not use Tailscale Funnel or
 Serve. Tailnet policy must restrict access to the gateway's device tag when the
 whole tailnet should not reach development applications.
 
+A device names the application it wants in the request, whatever DNS says, so the
+hub only gives a tailnet device names under the suffix. It refuses `.localhost`
+names, bare names and addresses, which would otherwise reach every application
+and the hub's local page with its project folders. That makes
+[`tailnet = false`](tailscale.md#keep-an-application-off-the-tailnet) hold for an
+application's own hostnames. It doesn't cover a custom route you add for another
+name, and the application's hostname is still visible to tailnet devices in the
+Traefik dashboard. It limits who can reach an application by accident; it is no
+substitute for the application's own authentication.
+
 The share command exchanges a scoped OAuth credential for a temporary
 access token, creates a single-use short-lived device auth key, and updates
 split DNS. The access token and auth key are held only in process memory. The

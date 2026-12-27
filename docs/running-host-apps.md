@@ -152,6 +152,7 @@ command = ["./server", "--port", "{port}"]
 | `port` | integer, 1–65535 | Host HTTP port. The type's default is used when omitted, except alongside `command`, where it is required. |
 | `command` | array of strings | Argv to run instead of the type's own server. `{port}` is replaced with the selected port, and lets the run walk past a busy one (see [Custom command](#custom-command)). |
 | `isolate` | boolean | Run the application in its own network namespace, so it keeps its port whatever else holds it. Linux with [pasta](#isolated-runs) only; elsewhere the run warns and goes ahead without. |
+| `tailnet` | boolean | `false` keeps the application on this machine while the hub is [shared with a tailnet](tailscale.md#keep-an-application-off-the-tailnet). |
 
 Setting `command` makes the run a custom one: the type is reported as `custom`,
 and `type` only supplies a default `port`. Without a `type`, `port` is
@@ -296,8 +297,11 @@ localghost sessions logs NAME
 localghost sessions logs NAME -f
 localghost sessions attach NAME
 localghost restart NAME
+localghost restart NAME OTHER
 localghost sessions stop NAME
+localghost sessions stop NAME OTHER
 localghost sessions stop --all
+localghost sessions restore
 ```
 
 Press Ctrl+Z in a foreground run to leave the application running and get your
@@ -322,14 +326,20 @@ Set `LOCALGHOST_LEGACY_RUN=1` to run that way from a terminal too, if an
 application misbehaves on a pseudo-terminal.
 
 Sessions are addressed by project name; a session ID works too, and wins
-when both match. `sessions list` shows every remembered project, running
-or not; `--running` or `--stopped` narrows it to one state. On Linux a
+when both match. `restart` and `sessions stop` take several. They look every
+name up before touching any, and `restart` then starts them one after another in
+the background and says how each one is doing.
+
+`sessions list` shows every remembered project, running
+or not; `--running` or `--stopped` narrows it to one state. A running one shows
+[how it is doing](operations.md#how-each-application-is-doing). On Linux a
 foreground project also names the terminal holding it, such as
 `foreground in Ghostty (pts/0)`, when that terminal is one localghost
 recognises; the same name replaces "another terminal" when `restart` or
 `sessions logs` points you at it. `--json` gives
-each project's registry entry with its `state` and its newest session record
-under `session`.
+each project's registry entry with its `state`, its newest session record
+under `session`, its `health`, when it came `up_since`, and whether it is
+`restorable`.
 
 Starting a project removes that name's stopped records. A hostname can only
 be served once, so `run` refuses to start a project whose name is already
@@ -338,7 +348,8 @@ say — and suggests `--name`.
 
 Session records live in `${XDG_STATE_HOME:-$HOME/.local/state}/localghost/sessions`
 (or `$LOCALGHOST_STATE_DIR` when set). A host session's liveness is probed by
-its recorded process ID and a Compose session's by `docker compose ps`.
+its recorded process ID, along with when that process started, and a Compose
+session's by `docker compose ps`.
 `sessions logs` reads a host run's captured file and delegates Compose runs to
 `docker compose logs`; add `-f` to keep following either kind of session.
 
@@ -352,6 +363,39 @@ continues to control only the hub.
 
 The app is available at `https://my-django-project.localhost`. Press Ctrl+C to
 stop it.
+
+### After this machine restarts
+
+Nothing localghost started in the background survives a restart, apart from
+Compose projects whose containers have a restart policy. The next `run`,
+`status` or `sessions` command says what was lost, and one command brings it
+back:
+
+```sh
+localghost sessions restore
+localghost sessions restore --dry-run    # only list what it would start
+```
+
+It starts every host application, Compose project and forward that was running
+in the background when the machine went down, each the way it last ran, and
+then says how they are all doing. One that fails is reported at the end and
+stays on the list, so you can fix it and run `sessions restore` again; the
+command then exits with status 1.
+
+Some things stay as they are:
+
+- anything you stopped, or that had ended or crashed by itself, before the
+  restart;
+- an application that was running in a terminal; and
+- what an earlier restart took down and you didn't bring back before this one.
+
+A Compose project counts as running when every service the hub routes to is up.
+If a restart policy brought back only some of them, the project is
+`partly running`: `sessions restore`, or `run`, starts the rest without
+stopping what is up. To take an application off the list, use
+`sessions stop NAME`, or `sessions forget NAME` to drop it altogether.
+
+Localghost never starts anything when you log in.
 
 ### Forwarding a running server
 
