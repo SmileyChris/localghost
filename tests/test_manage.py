@@ -292,7 +292,7 @@ def test_sessions_list_reaps_bridges_left_by_exited_applications(
     assert result.exit_code == 0, result.output
     assert [command[3] for command in calls] == ["dead"]
     assert (
-        "Removed route for demo, which stopped outside localghost."
+        "Removed route for demo, which is no longer running."
         in result.stderr
     )
     assert "Its log is kept: localghost sessions logs demo" in result.stderr
@@ -319,7 +319,7 @@ def test_reap_names_every_project_once_when_there_are_several(
 
     assert sorted(command[3] for command in calls) == ["a", "b", "c"]
     err = capsys.readouterr().err
-    assert "Removed routes for demo and shop, which stopped outside" in err
+    assert "Removed routes for demo and shop, which are no longer running" in err
     assert "Their logs are kept" in err
 
 

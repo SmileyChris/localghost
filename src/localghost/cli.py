@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -348,7 +348,7 @@ def _proxy_status(as_json: bool = False) -> None:
                     [
                         (
                             str(p["hostname"]),
-                            f"{_project_where(p)}  ({_doing(p) or _project_state(p)})",
+                            f"{_project_where(p)}  ({_unrouted_state(p)})",
                         )
                         for p in unrouted
                     ],
@@ -403,6 +403,14 @@ def _proxy_status(as_json: bool = False) -> None:
     action("Check HTTPS trust", f"{COMMAND} trust")
     if unknown:
         raise unknown
+
+
+def _unrouted_state(project: dict[str, object]) -> str:
+    state = _project_state(project)
+    if state != "running":
+        # A forward waiting for its server, which has no route until it is there.
+        return state.removeprefix("running (").removesuffix(")")
+    return _doing(project) or state
 
 
 def _is_routed(project: dict[str, object], active: list[Route]) -> bool:
@@ -2596,18 +2604,19 @@ def _run(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
             return
-        reap_sessions(project)
-        clean_sessions(project)
-        _record_registry(resolved, detached=detach, flags=flags)
-        _run_compose(
-            resolved.root,
-            resolved.name,
-            detach,
-            status_bar=not no_status_bar,
-            shared=shared,
-            routed=routed,
-            partial=partial,
-        )
+        with _claimed(project, partial=partial) if detach else nullcontext():
+            reap_sessions(project)
+            clean_sessions(project)
+            _record_registry(resolved, detached=detach, flags=flags)
+            _run_compose(
+                resolved.root,
+                resolved.name,
+                detach,
+                status_bar=not no_status_bar,
+                shared=shared,
+                routed=routed,
+                partial=partial,
+            )
         return
     plan = resolved.plan
     assert plan is not None
@@ -2636,12 +2645,13 @@ def _run(
     if django_warnings:
         warning("Django settings", django_warnings)
     _print_run_plan(plan, dry_run=False, detach=detach)
-    reap_sessions(plan.name)
-    clean_sessions(plan.name)
-    _record_registry(resolved, detached=detach, flags=flags)
-    if detach:
-        _detach_host(plan, resolved.cwd)
-        return
+    with _claimed(plan.name) if detach else nullcontext():
+        reap_sessions(plan.name)
+        clean_sessions(plan.name)
+        _record_registry(resolved, detached=detach, flags=flags)
+        if detach:
+            _detach_host(plan, resolved.cwd)
+            return
     if supervised_run_available():
         _finish_attached(
             plan.name,
@@ -2765,17 +2775,18 @@ def _launch_forward(name: str, port: int, *, background: bool, bar: bool) -> Non
     collision = find_route_collision(name)
     if collision:
         _reclaim_route(collision, name)
-    reap_sessions(name)
-    clean_sessions(name)
-    _run_proxy("up", https_enabled=_https_configured())
-    registry.record_forward(name, port, detached=background)
-    try:
-        session = _start_forward(name, port, detach=background)
-    except OSError as exc:
-        registry.set_forward_state(name, "stopped")
-        raise click.ClickException(
-            f"could not start the forward for {name}: {exc}"
-        ) from exc
+    with _claimed(name):
+        reap_sessions(name)
+        clean_sessions(name)
+        _run_proxy("up", https_enabled=_https_configured())
+        registry.record_forward(name, port, detached=background)
+        try:
+            session = _start_forward(name, port, detach=background)
+        except OSError as exc:
+            registry.set_forward_state(name, "stopped")
+            raise click.ClickException(
+                f"could not start the forward for {name}: {exc}"
+            ) from exc
     if not _leader_started(session):
         # The record stays, dead, so its log can still be read.
         registry.set_forward_state(name, "stopped")
@@ -2795,6 +2806,23 @@ def _launch_forward(name: str, port: int, *, background: bool, bar: bool) -> Non
         return
     info("Press Ctrl+C to stop the forward, or Ctrl+Z to leave it running.")
     _follow_forward(session, bar=bar)
+
+
+@contextmanager
+def _claimed(name: str, *, partial: Session | None = None) -> Iterator[None]:
+    """Start one thing at a time under `name`, and only while it is free.
+
+    Whether it was free has been asked before, and answered better, but another
+    command may have taken it since. `partial` is a session being completed.
+    """
+    with session_records.launching(name):
+        holder = _forward_name_holder(name)
+        if holder is not None and (partial is None or holder.id != partial.id):
+            raise click.ClickException(
+                f"{name} has just been started by another command; see: "
+                f"{COMMAND} sessions"
+            )
+        yield
 
 
 def _refuse_project_name(name: str) -> None:

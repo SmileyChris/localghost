@@ -57,6 +57,8 @@ uses [Semantic Versioning](https://semver.org/).
   shows remembered projects when Docker can't be reached. It then says `unknown`
   for the hub, and exits with status 1 as before.
 - `save` no longer changes when a project is said to have last started.
+- Two commands starting the same name in the background at the same moment no
+  longer both succeed. The second says the name has just been started.
 - A detached application that listens on the wrong port is explained in its log
   after ten seconds, where there was only a ghost page and an empty log. This
   needs a native Linux Docker daemon.

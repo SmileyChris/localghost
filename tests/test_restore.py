@@ -861,6 +861,30 @@ def test_a_starting_forward_is_neither_cleaned_nor_restarted(tmp_path) -> None:
     assert "api is still starting" in result.output
 
 
+def test_two_commands_at_once_start_a_name_only_once(tmp_path) -> None:
+    """The second waits for the first, then finds the name taken."""
+    holding, release = threading.Event(), threading.Event()
+
+    def first() -> None:
+        with cli_module._claimed("api"):
+            holding.set()
+            release.wait(5)
+            _record(tmp_path, "api", mode="forward", cwd=None, pid=None)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    assert holding.wait(5)
+    threading.Timer(0.1, release.set).start()
+
+    with (
+        pytest.raises(click.ClickException, match="just been started by another"),
+        cli_module._claimed("api"),
+    ):
+        pytest.fail("started twice")
+    thread.join()
+    assert list(store.state_dir().glob("*.launch")) == []
+
+
 def test_a_forward_that_never_started_is_not_brought_back(tmp_path, reboot) -> None:
     _record(tmp_path, "api", mode="forward", cwd=None, pid=None)
     reboot()
@@ -925,6 +949,19 @@ def test_status_lists_a_running_application_the_hub_has_dropped(
     dropped = result.stdout.partition("Running without a route\n")[2]
     assert dropped.startswith(f"shop.localhost: {tmp_path / 'shop'}  (not responding")
     assert "blog.localhost" not in dropped
+
+
+def test_status_says_when_a_forward_has_no_route_because_it_waits(
+    tmp_path, monkeypatch
+) -> None:
+    session = _record(tmp_path, "api", mode="forward", cwd=None)
+    store.update(session.id, route="waiting: nothing is listening")
+    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: True)
+    monkeypatch.setattr(cli_module, "active_routes", lambda: [])
+
+    result = CliRunner().invoke(cli, ["status"])
+
+    assert "api.localhost: → port 8000  (waiting)" in result.stdout
 
 
 def test_saving_does_not_change_when_a_project_last_started(tmp_path) -> None:

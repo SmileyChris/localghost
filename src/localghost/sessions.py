@@ -106,8 +106,24 @@ def _write(session_id: str, payload: dict[str, object]) -> None:
 @contextmanager
 def _locked(session_id: str) -> Iterator[None]:
     """Hold a record against every other writer, and against its removal."""
+    with _holding(_lock_path(session_id)):
+        yield
+
+
+@contextmanager
+def launching(name: str) -> Iterator[None]:
+    """Hold `name` from checking that it is free to recording what took it."""
+    path = state_dir() / f"{name}.launch"
+    with _holding(path):
+        try:
+            yield
+        finally:
+            path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _holding(path: Path) -> Iterator[None]:
     state_dir().mkdir(parents=True, exist_ok=True)
-    path = _lock_path(session_id)
     while True:
         with path.open("a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -116,7 +132,7 @@ def _locked(session_id: str) -> Iterator[None]:
             except FileNotFoundError:
                 current = False
             if not current:
-                # Removed along with its record while this waited for it.
+                # Its last holder removed it while this waited.
                 continue
             yield
             return
@@ -623,10 +639,10 @@ def reap(starting: str | None = None) -> int:
     boot = processes.boot_id()
     names = sorted({item.name for item in stale if item.boot in ("", boot)})
     if names:
-        routes = "route" if len(names) == 1 else "routes"
+        routes, are = ("route", "is") if len(names) == 1 else ("routes", "are")
         listed = _listed(names, most=len(names))
         info(
-            f"Removed {routes} for {listed}, which stopped outside localghost.",
+            f"Removed {routes} for {listed}, which {are} no longer running.",
             err=True,
         )
     for session in stale:
