@@ -2,6 +2,7 @@
 
 import re
 import shlex
+from pathlib import Path
 
 import click
 import pytest
@@ -127,3 +128,77 @@ def test_help_points_agents_at_the_guide() -> None:
 
     assert "AI agents" in result.output
     assert "localghost guide" in result.output
+
+
+# --- the full docs
+
+
+REPOSITORY_DOCS = Path(__file__).parent.parent / "docs"
+
+
+def _guide(*arguments: str):
+    return CliRunner().invoke(cli, ["guide", "docs", *arguments])
+
+
+def test_the_package_holds_every_page_for_users() -> None:
+    pages = {path.stem for path in REPOSITORY_DOCS.glob("*.md")}
+
+    assert pages - {"index", "development"} == set(guide.PAGES)
+    for page in guide.PAGES:
+        packaged = (guide.DOCS / f"{page}.md").read_text(encoding="utf-8")
+        assert packaged == (REPOSITORY_DOCS / f"{page}.md").read_text(encoding="utf-8")
+
+
+def test_docs_lists_pages_and_sections_briefly() -> None:
+    result = _guide()
+
+    assert result.exit_code == 0, result.output
+    assert "integrating-applications: Integrating applications with" in result.output
+    assert "\n    django\n" in result.output
+    assert "<span" not in result.output
+    assert len(result.output.encode()) < 5000
+
+
+def test_docs_prints_a_section_with_what_is_nested_in_it() -> None:
+    result = _guide("integrating-applications", "framework-configuration")
+
+    assert result.output.startswith("## Framework configuration\n")
+    assert "### Django" in result.output
+    assert "LOCALGHOST_HOSTS" in result.output
+    # The next section at its own level.
+    assert "## Client addresses" not in result.output
+
+
+def test_a_comment_in_a_code_block_is_not_a_heading() -> None:
+    text = "# T\n\n## A\n\n```sh\n# not a heading\n```\n\nend\n"
+
+    assert [title for _, _, title, _ in guide._headings(text)] == ["T", "A"]
+
+
+def test_docs_prints_a_whole_page_and_follows_a_link() -> None:
+    assert _guide("security").output.startswith("# localghost security and trust")
+    assert _guide("tailscale.md#vite").output == _guide("tailscale", "vite").output
+
+
+def test_docs_names_the_choices_for_a_wrong_page_or_section() -> None:
+    page, section = _guide("nope"), _guide("tailscale", "nope")
+
+    assert page.exit_code == section.exit_code == 1
+    assert "troubleshooting" in page.output
+    assert "vite" in section.output
+
+
+def test_only_docs_takes_a_page() -> None:
+    assert CliRunner().invoke(cli, ["guide", "run", "tailscale"]).exit_code == 2
+
+
+def test_every_section_the_cards_and_pages_point_to_exists() -> None:
+    cards = "".join(guide.render(card, command="localghost") for card in CARDS)
+    wanted = re.findall(r"localghost guide docs ([a-z-]+)(?: ([a-z-]+))?", cards)
+    assert wanted
+    for page in guide.PAGES:
+        text = guide.docs(page)
+        links = re.findall(r"\]\(([a-z-]+\.md)?#([^)]+)\)", text)
+        wanted += [(linked or page, anchor) for linked, anchor in links]
+    for page, section in wanted:
+        assert guide.docs(page, section or None)

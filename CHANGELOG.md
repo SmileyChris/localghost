@@ -11,6 +11,9 @@ uses [Semantic Versioning](https://semver.org/).
   the rules, and an `AGENTS.md` snippet that points future agents at it.
   `localghost guide TOPIC` covers `run`, `save`, `compose`, `forward` and
   `troubleshoot`. `localghost --help` mentions it.
+- `localghost guide docs` lists the full documentation, which now comes with the
+  package, so it works offline and matches the installed version. `localghost
+  guide docs PAGE SECTION` prints one section.
 - `localghost sessions restore` brings back the background applications, Compose
   projects and forwards that were running when this machine last went down.
   What had already stopped stays stopped. The first `run`, `status` or

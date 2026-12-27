@@ -25,22 +25,19 @@ Start here:
 
 ## Framework hosts
 
-Allow the `.localhost` hostname in the app's development settings. For Django:
+A framework may only accept host names listed in its development settings. `run`
+sets `LOCALGHOST_HOSTS` to all the app's names, such as `NAME.localhost,NAME.wrk`
+on a hub shared as `wrk`, for those settings to read. In Compose, a service only
+gets it if its `environment:` lists `LOCALGHOST_HOSTS:`, with no value.
 
-```python
-ALLOWED_HOSTS = [".localhost"]
-CSRF_TRUSTED_ORIGINS = ["http://*.localhost", "https://*.localhost"]
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+```sh
+{localghost} guide docs integrating-applications django   # the settings to add
+{localghost} guide docs tailscale vite      # Vite refuses only the tailnet name
+{localghost} guide docs integrating-applications framework-configuration
 ```
 
-`run` sets `LOCALGHOST_HOSTS` to all the app's names, such as
-`NAME.localhost,NAME.wrk` on a shared hub, for settings to add to those lists.
-Vite allows `.localhost`; `run` passes it the tailnet name in
-`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`. In Compose, a service only gets either
-one if its `environment:` lists it, with no value. After a change, run
-`{localghost} restart NAME --detach`.
-
-If browsing works but forms return 403, `CSRF_TRUSTED_ORIGINS` is missing.
+In Django, if browsing works but forms return 403, `CSRF_TRUSTED_ORIGINS` is
+missing. After a change, run `{localghost} restart NAME --detach`.
 
 ## Is it DNS or a proxy?
 
@@ -51,4 +48,4 @@ curl --noproxy '*' -H 'Host: NAME.localhost' http://127.0.0.1/
 If that works and the URL doesn't, the problem is name resolution or an HTTP
 proxy, or for https:// the certificate, not the route.
 
-Full docs: https://smileychris.github.io/localghost/troubleshooting/
+More: `{localghost} guide docs troubleshooting`

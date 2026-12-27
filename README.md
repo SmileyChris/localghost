@@ -97,6 +97,7 @@ removes the route only. Add `--detach` to leave the forward in the background.
 
 `localghost guide` prints a short offline guide written for coding agents: the
 workflow, the rules, and a list of topics such as `localghost guide compose`.
+`localghost guide docs` has the full documentation for the installed version.
 Add this to a project's `AGENTS.md` or `CLAUDE.md` so agents use it:
 
 ```md

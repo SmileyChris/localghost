@@ -52,6 +52,8 @@ into the command, so it works offline and matches the installed version:
 ```sh
 uvx localghost guide                # the workflow, the rules, and the topics
 uvx localghost guide troubleshoot   # also: run, save, compose, forward
+uvx localghost guide docs           # list these pages and their sections
+uvx localghost guide docs tailscale vite   # read one section
 ```
 
 Add this to a project's `AGENTS.md` or `CLAUDE.md` so agents know to use it:

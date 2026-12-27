@@ -257,13 +257,27 @@ def status(as_json: bool) -> None:
 
 
 @cli.command("guide")
-@click.argument("topic", required=False, type=click.Choice(tuple(guide.TOPICS)))
-def show_guide(topic: str | None) -> None:
+@click.argument(
+    "topic", required=False, type=click.Choice((*guide.TOPICS, "docs"))
+)
+@click.argument("page", required=False)
+@click.argument("section", required=False)
+def show_guide(topic: str | None, page: str | None, section: str | None) -> None:
     """Print a short guide to using localghost, written for AI agents.
 
     Without TOPIC, print the workflow, the rules and the list of topics.
+
+    `docs` is the full documentation for this version. Alone it lists the pages
+    and their sections; add PAGE, and SECTION, to read one.
     """
-    click.echo(guide.render(topic or "overview"), nl=False)
+    if topic != "docs":
+        if page is not None:
+            raise click.UsageError("only `guide docs` takes a page and a section")
+        click.echo(guide.render(topic or "overview"), nl=False)
+    elif page is None:
+        click.echo(guide.docs_index(), nl=False)
+    else:
+        click.echo(guide.docs(page, section), nl=False)
 
 
 RECENT_PROJECTS = 5

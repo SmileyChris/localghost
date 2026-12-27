@@ -24,6 +24,11 @@ needs none of it; start at the [home page](index.md) instead.
   AI agents. Update the matching card when behavior changes. Tests check that
   the commands and options in the cards exist and that each card stays short,
   but not that the prose is right. See [Fact-checking the agent guide](#fact-checking-the-agent-guide).
+- `src/localghost/docs/` holds a link to each page in `docs/` that `localghost
+  guide docs` offers, and a build packages the pages themselves. For a new page,
+  add a link there and its name to `PAGES` in `guide.py`; a test fails until both
+  are done. The cards point to sections by name, so a test also fails if a
+  heading they use changes.
 
 The hub Compose file must not gain application-specific mounts, state, or
 configuration files. Consumers rely on the fixed `localghost` project and

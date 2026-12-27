@@ -39,6 +39,7 @@ stops until you give `--port`. If the project already has an override file,
   other name: ask the user before changing `COMPOSE_PROJECT_NAME`.
 - `run` refuses `--port` and `--isolate` here. Don't add a `--` command: it runs on
   the host instead of Compose.
+- An app that checks host names: see `{localghost} guide troubleshoot`.
 - The app must listen on 0.0.0.0 inside its container, not 127.0.0.1.
 - The port label is the container port. A service reached only through the hub
   needs no `ports:`.

@@ -38,6 +38,12 @@ A `dev` script that wraps another script must pass its arguments on (`"$@"`),
 or the server starts on the wrong port. The URL stays 503. With native
 Docker on Linux the log says so after about ten seconds.
 
+## If the app checks host names
+
+`run` sets `LOCALGHOST_HOSTS` to the names it serves the app at, separated by
+commas, for its settings to read. How to use it, with Django's settings:
+`{localghost} guide docs integrating-applications framework-configuration`
+
 ## Several servers that need fixed ports
 
 On Linux with pasta installed, `--isolate` gives the run its own network, so each

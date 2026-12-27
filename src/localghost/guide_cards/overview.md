@@ -21,7 +21,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://NAME.localhost
   Give `--port`; a busy one moves to the next free
 - `run` says no Compose service is configured to route: `{localghost} guide compose`
 - A server already running on a port: `{localghost} forward NAME PORT --detach`
-- Save options so a plain `run` is enough next time: `{localghost} guide save`
+- Make a plain `run` enough next time: `{localghost} guide save`
 
 ## Rules
 
@@ -39,7 +39,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://NAME.localhost
    devices can open the app too. Tell the user. Ask before running `trust` or
    `tailscale` commands that change something.
 
-"Starting hub" and "Removed route for ..." are routine and disturb nothing.
+"Starting hub" and "Removed route for ..." are routine.
 
 ## Topics
 
@@ -52,7 +52,7 @@ Every command also has `--help`.
 ## Tell future agents
 
 If the user wants it, add this to the project's AGENTS.md or CLAUDE.md. If the
-app needed options, save them first, or a plain `run` won't work:
+app needed options, save them first:
 
 ```md
 Run this app with `uvx localghost run --detach` instead of starting its server
