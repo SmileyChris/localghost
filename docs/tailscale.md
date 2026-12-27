@@ -106,7 +106,8 @@ distinct `--suffix`, or `--takeover` to replace the mapping deliberately. When a
 later share step fails, the split-DNS entry and saved state are rolled back
 so the command can simply be run again.
 
-A suffix that names a public TLD or reserved zone (`dev`, `com`, `work`, any
+A suffix can't start with `localhost`, as those names never leave a machine.
+One that names a public TLD or reserved zone (`dev`, `com`, `work`, any
 two-letter country code, `internal`, …) still routes, but over HTTP only:
 even though the root is name-constrained, an anchor scoped to a real TLD could
 impersonate real websites on every machine that trusts it, so no tailnet

@@ -264,7 +264,8 @@ def test_run_says_when_the_running_copy_is_still_shared(diary) -> None:
 
 
 @pytest.mark.parametrize(
-    ("labels", "expected"), [("\n", True), ("false\n", False), ("false\n\n", True)]
+    ("labels", "expected"),
+    [("a\t\n", True), ("a\tfalse\n", False), ("a\tfalse\nb\t\n", True)],
 )
 def test_a_running_projects_own_labels_decide(monkeypatch, labels, expected) -> None:
     monkeypatch.setattr(

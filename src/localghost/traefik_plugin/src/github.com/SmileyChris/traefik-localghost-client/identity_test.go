@@ -250,3 +250,19 @@ func TestAFailedLookupKeepsTheGatewaysLastAddress(t *testing.T) {
 		t.Fatalf("the lookup was not repeated after %s", gatewayRetry)
 	}
 }
+
+func TestARecreatedGatewayIsRecognisedAtOnce(t *testing.T) {
+	address := "198.18.0.3"
+	i := newIdentities("http://tailscale-gateway:41824/whois")
+	i.resolve = func(string) ([]net.IP, error) { return []net.IP{net.ParseIP(address)}, nil }
+	if !i.isGateway(net.ParseIP("198.18.0.3")) {
+		t.Fatal("the gateway was not recognised")
+	}
+	address = "198.18.0.9"
+	if !i.isGateway(net.ParseIP("198.18.0.9")) {
+		t.Fatal("the gateway passed for another container at its new address")
+	}
+	if i.isGateway(net.ParseIP("198.18.0.3")) {
+		t.Fatal("its old address still counts as the gateway")
+	}
+}

@@ -71,7 +71,7 @@ def test_suffix_rejects_unsafe_values(value) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["localhost", "dev", "com", "app", "internal", "io", "uk", "test", "corp"]
+    "value", ["dev", "com", "app", "internal", "io", "uk", "test", "corp"]
 )
 def test_public_and_reserved_names_are_accepted_but_flagged(value) -> None:
     assert validate_suffix(value) == value
@@ -193,6 +193,13 @@ def test_detect_suffix_falls_back_to_this_machine_name(monkeypatch) -> None:
         ),
     )
     assert detect_suffix() == "chris-laptop"
+
+
+@pytest.mark.parametrize("value", ["localhost", "localhost-dev"])
+def test_a_suffix_cannot_look_local_unless_already_in_use(value) -> None:
+    with pytest.raises(ValueError, match="choose another with --suffix"):
+        validate_suffix(value)
+    assert validate_suffix(value, saved=True) == value
 
 
 def test_suffix_length_leaves_room_for_the_gateway_hostname() -> None:

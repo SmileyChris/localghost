@@ -73,8 +73,9 @@ func newIdentities(whoisURL string) *identities {
 }
 
 // isGateway reports whether ip is the tailnet gateway container. The name is
-// resolved through Docker's DNS and remembered briefly, since the container's
-// address changes only when it is recreated.
+// resolved through Docker's DNS. A match is remembered briefly, but an address
+// that doesn't match is always looked up again: the gateway may have just been
+// recreated under it, and must not pass for another container meanwhile.
 func (i *identities) isGateway(ip net.IP) bool {
 	if ip == nil || i.gatewayHost == "" {
 		return false
@@ -84,7 +85,7 @@ func (i *identities) isGateway(ip net.IP) bool {
 	addresses := i.gateway
 	stale := !now.Before(i.gatewayTil)
 	i.mu.Unlock()
-	if stale {
+	if stale || !contains(addresses, ip) {
 		found, err := i.resolve(i.gatewayHost)
 		i.mu.Lock()
 		if err == nil {
@@ -100,6 +101,10 @@ func (i *identities) isGateway(ip net.IP) bool {
 		addresses = i.gateway
 		i.mu.Unlock()
 	}
+	return contains(addresses, ip)
+}
+
+func contains(addresses []net.IP, ip net.IP) bool {
 	for _, address := range addresses {
 		if address.Equal(ip) {
 			return true

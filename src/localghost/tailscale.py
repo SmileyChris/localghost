@@ -84,7 +84,7 @@ def load_state() -> TailscaleState | None:
         value = json.loads(path.read_text(encoding="utf-8"))
         return TailscaleState(
             tailnet=value["tailnet"],
-            suffix=validate_suffix(value["suffix"]),
+            suffix=validate_suffix(value["suffix"], saved=True),
             gateway_ips=tuple(value["gateway_ips"]),
             previous_split_dns=value["previous_split_dns"],
             tag=value.get("tag", "tag:localghost"),
@@ -179,7 +179,8 @@ def suffix_is_public(value: str) -> bool:
     return len(value) == 2 or value in _PUBLIC_OR_RESERVED
 
 
-def validate_suffix(value: str) -> str:
+def validate_suffix(value: str, *, saved: bool = False) -> str:
+    """`saved`: chosen by an earlier version, so it must still load to be undone."""
     value = value.removesuffix(".").lower()
     if not _SUFFIX.fullmatch(value):
         raise ValueError("suffix must be one DNS label (for example, tail1234)")
@@ -187,6 +188,12 @@ def validate_suffix(value: str) -> str:
         raise ValueError(
             f"suffix must be at most {_SUFFIX_LIMIT} characters so the "
             f"localghost-{{suffix}} gateway hostname stays one DNS label"
+        )
+    if value.startswith("localhost") and not saved:
+        # The hub refuses tailnet devices any name that could be a local one.
+        raise ValueError(
+            "suffix can't start with 'localhost', whose names stay on this machine; "
+            "choose another with --suffix"
         )
     return value
 

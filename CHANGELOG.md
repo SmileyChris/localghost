@@ -52,7 +52,8 @@ uses [Semantic Versioning](https://semver.org/).
   forgot the gateway's address right after looking it up.
 - `sessions stop` keeps the session of a Compose project that Docker failed to
   stop, and a bridge Docker failed to remove is tried again. Both were dropped
-  as if they had gone, for instance while Docker was down.
+  as if they had gone, for instance while Docker was down, and `sessions stop`
+  now exits with status 1 for them.
 - `status` lists a running application whose route the hub has dropped, and still
   shows remembered projects when Docker can't be reached. It then says `unknown`
   for the hub, and exits with status 1 as before.

@@ -2598,8 +2598,15 @@ def _run(
         partial = _partly_running(project, resolved.root, routed)
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
+        exposed = False
         if partial is not None:
             info(f"{project} is only partly running; starting the rest of it.")
+            # What is up keeps its labels until it is recreated, which can't wait
+            # if they share something that isn't to be shared any more.
+            private = set(routed) - set(services_on_tailnet(model))
+            exposed = bool(private & session_records.shared_services(project))
+            if exposed:
+                info("Recreating what has changed, to take it off the tailnet.")
         elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
@@ -2616,6 +2623,7 @@ def _run(
                 shared=shared,
                 routed=routed,
                 partial=partial,
+                recreate=exposed,
             )
         return
     plan = resolved.plan
@@ -2634,9 +2642,8 @@ def _run(
         _print_run_plan(plan, dry_run=True)
         return
     title()
-    collision = find_route_collision(plan.name)
-    if collision:
-        _reclaim_route(collision, plan.name)
+    if not detach:
+        _reclaim_any_route(plan.name)
     django_warnings = django_settings_warnings(
         plan,
         plan.working_directory or resolved.cwd,
@@ -2646,6 +2653,9 @@ def _run(
         warning("Django settings", django_warnings)
     _print_run_plan(plan, dry_run=False, detach=detach)
     with _claimed(plan.name) if detach else nullcontext():
+        if detach:
+            # Not before: another command may be starting the same name.
+            _reclaim_any_route(plan.name)
         reap_sessions(plan.name)
         clean_sessions(plan.name)
         _record_registry(resolved, detached=detach, flags=flags)
@@ -2772,10 +2782,8 @@ def _launch_forward(name: str, port: int, *, background: bool, bar: bool) -> Non
     if owner:
         raise click.ClickException(owner)
     title()
-    collision = find_route_collision(name)
-    if collision:
-        _reclaim_route(collision, name)
     with _claimed(name):
+        _reclaim_any_route(name)
         reap_sessions(name)
         clean_sessions(name)
         _run_proxy("up", https_enabled=_https_configured())
@@ -3308,12 +3316,16 @@ def _run_compose(
     shared: bool = True,
     routed: tuple[str, ...] = (),
     partial: Session | None = None,
+    recreate: bool = False,
 ) -> None:
-    """`partial` is the session of what already runs of it, which stays up."""
+    """`partial` is the session of what already runs of it.
+
+    That stays up as it is, unless `recreate` lets Compose apply what changed.
+    """
     title()
     public_origin = _proxy_origin(project)
     command = ["docker", "compose", "--project-name", project, "up"]
-    if partial is not None:
+    if partial is not None and not recreate:
         command.append("--no-recreate")
     if detach:
         command.append("--detach")
@@ -3367,7 +3379,11 @@ def _run_compose(
         finally:
             if foreground is not None:
                 discard_session(foreground)
-            if partial is not None and not detach and not session_alive(partial):
+            if (
+                partial is not None
+                and not detach
+                and session_records.state(partial) == "stopped"
+            ):
                 # Stopped along with the rest of it.
                 discard_session(partial)
         if status is None:
@@ -3505,6 +3521,12 @@ def _print_run_plan(plan: RunPlan, dry_run: bool, detach: bool = False) -> None:
                 else "."
             )
         )
+
+
+def _reclaim_any_route(name: str) -> None:
+    collision = find_route_collision(name)
+    if collision:
+        _reclaim_route(collision, name)
 
 
 def _reclaim_route(container_id: str, name: str) -> None:

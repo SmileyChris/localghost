@@ -250,13 +250,17 @@ def set_route(
 
 def alive(session: Session) -> bool:
     if session.mode == "compose" and session.project:
-        result = subprocess.run(
-            ["docker", "compose", "--project-name", session.project, "ps", "-q"],
-            cwd=session.cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            result = subprocess.run(
+                ["docker", "compose", "--project-name", session.project, "ps", "-q"],
+                cwd=session.cwd,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        except OSError:
+            # No Docker, or no folder to ask from; `state` tells those apart.
+            return False
         return bool(result.stdout.strip())
     if not session.pid:
         return False
@@ -340,18 +344,31 @@ def on_tailnet(session: Session) -> bool:
     """Whether a running session's own labels let the tailnet reach it."""
     if session.mode != "compose":
         return f"{TAILNET_LABEL}=false" not in session.bridge_yaml
+    return bool(shared_services(str(session.project)))
+
+
+def shared_services(project: str) -> set[str]:
+    """The routed services now running whose labels let the tailnet reach them."""
     result = subprocess.run(
         [
             "docker", "ps",
-            "--filter", f"label=com.docker.compose.project={session.project}",
+            "--filter", f"label=com.docker.compose.project={project}",
             "--filter", "label=traefik.enable=true",
-            "--format", f'{{{{.Label "{TAILNET_LABEL}"}}}}',
+            "--format",
+            '{{.Label "com.docker.compose.service"}}'
+            f'\t{{{{.Label "{TAILNET_LABEL}"}}}}',
         ],
         check=False,
         capture_output=True,
         text=True,
     )  # fmt: skip
-    return "" in result.stdout.split("\n")[:-1]
+    rows = [line.partition("\t") for line in result.stdout.splitlines()]
+    return {
+        service
+        for service, _, label in rows
+        # Read as the hub's provider does; without the label it is shared.
+        if label.strip().lower() in ("", "true", "1")
+    }
 
 
 def state(session: Session) -> str | None:
@@ -560,7 +577,7 @@ def stop(session: Session) -> None:
             raise click.ClickException(
                 f"Docker could not stop {session.name}, so its session is kept"
             )
-    if session.mode == "forward":
+    if session.mode == "forward" and live(session.name) is None:
         # The leader normally does this itself; a crashed or killed one cannot.
         registry.set_forward_state(session.name, "stopped")
     problem = _stop_bridge(session) if session.bridge_project else None
@@ -577,9 +594,9 @@ def stop(session: Session) -> None:
         detached=True,
         noticed=processes.boot_id(),
     )
-    warning(
-        "Route not removed",
-        [f"{session.name} has stopped, but Docker kept its bridge: {problem}"],
+    raise click.ClickException(
+        f"{session.name} has stopped, but Docker could not remove its route, which "
+        f"the next command will try again: {problem}"
     )
 
 
@@ -720,9 +737,19 @@ def _mark_dead_forwards_stopped(dead: list[Session]) -> None:
             registry.set_forward_state(entry.name, "stopped")
 
 
+def _bridge_reused(session: Session) -> bool:
+    """Whether a later run of the same name now routes through this bridge."""
+    return any(
+        item.bridge_project == session.bridge_project
+        and item.id != session.id
+        and alive(item)
+        for item in sessions()
+    )
+
+
 def _stop_bridge(session: Session) -> str | None:
     """Take a session's bridge down, if it has one; what went wrong, if it did."""
-    if not session.bridge_project:
+    if not session.bridge_project or _bridge_reused(session):
         return None
     command = [
         "docker",

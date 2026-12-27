@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
@@ -55,14 +56,24 @@ def identity(pid: int) -> str:
 
 def started_after(pid: int, moment: float) -> bool:
     """Whether `pid` clearly began later than `moment`, a Unix time."""
-    if not sys.platform.startswith("linux") or not boot_time():
-        return False
-    ticks = identity(pid).rpartition(":")[2]
-    if not ticks:
-        return False
+    began = _began(pid)
     # Both ends are rounded, and the clock may have been set since.
-    began = boot_time() + int(ticks) / os.sysconf("SC_CLK_TCK")
-    return began > moment + 60
+    return began is not None and began > moment + 60
+
+
+def _began(pid: int) -> float | None:
+    """When `pid` started, as a Unix time."""
+    started = identity(pid).removeprefix(f"{boot_id()}:")
+    if not started:
+        return None
+    if sys.platform.startswith("linux"):
+        boot = boot_time()
+        return boot + int(started) / os.sysconf("SC_CLK_TCK") if boot else None
+    try:
+        moment = datetime.strptime(started, "%a %b %d %H:%M:%S %Y")
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=UTC).timestamp()
 
 
 def _output(command: list[str]) -> str:

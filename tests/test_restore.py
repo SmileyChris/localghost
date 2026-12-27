@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -591,6 +592,7 @@ def partial(tmp_path, monkeypatch) -> dict:
     monkeypatch.setattr(cli_module, "_run_proxy", lambda *a, **k: None)
     found = {
         "old": old,
+        "model": model,
         "rows": ["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"],
         "ups": [],
     }
@@ -640,6 +642,51 @@ def test_what_runs_of_a_project_stays_on_record_if_the_rest_cannot_start(
     result = _restart_shop()
 
     assert result.exit_code == 1
+    assert [item.id for item in store.sessions()] == [partial["old"].id]
+
+
+def test_completing_a_project_takes_off_the_tailnet_what_no_longer_belongs(
+    partial, monkeypatch
+) -> None:
+    partial["model"]["services"]["api"] = {
+        "labels": {"traefik.enable": "true", "io.localghost.tailnet": "false"}
+    }
+    monkeypatch.setattr(store, "shared_services", lambda project: {"api"})
+
+    result = _restart_shop()
+
+    assert "to take it off the tailnet" in result.output
+    assert "--no-recreate" not in partial["ups"][0]
+
+
+@pytest.mark.parametrize(
+    ("label", "shared"),
+    [("", True), ("true", True), ("1", True), ("false", False), ("no", False)],
+)
+def test_a_running_service_is_shared_unless_its_label_says_not(
+    monkeypatch, label, shared
+) -> None:
+    monkeypatch.setattr(
+        store.subprocess,
+        "run",
+        lambda command, **o: CompletedProcess(command, 0, f"web\t{label}\n", ""),
+    )
+
+    assert store.shared_services("shop") == ({"web"} if shared else set())
+
+
+def test_losing_docker_does_not_lose_track_of_what_was_running(
+    partial, monkeypatch
+) -> None:
+    states = iter(["partly running"])
+    monkeypatch.setattr(store, "compose_state", lambda *a: next(states, None))
+    monkeypatch.setattr(cli_module, "attached_compose_up", lambda *a, **k: 1)
+
+    result = CliRunner().invoke(
+        cli, ["run", "-C", partial["old"].cwd, "--type", "compose"]
+    )
+
+    assert result.exit_code == 1, result.output
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
@@ -738,6 +785,21 @@ def test_stopping_leaves_alone_a_process_it_cannot_identify(
     assert store.read(session.id) is not None
 
 
+def test_an_older_mac_record_is_not_taken_for_a_younger_process(monkeypatch) -> None:
+    monkeypatch.setattr(processes.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        processes.subprocess,
+        "run",
+        lambda command, **o: CompletedProcess(
+            command, 0, "Mon Dec 28 01:00:00 2026\n", ""
+        ),
+    )
+    began = datetime(2026, 12, 28, 1, tzinfo=UTC).timestamp()
+
+    assert processes.started_after(4321, began - 3600)
+    assert not processes.started_after(4321, began + 1)
+
+
 def test_a_mac_process_is_dated_whatever_the_time_zone(monkeypatch) -> None:
     given = []
 
@@ -825,10 +887,8 @@ def test_a_bridge_docker_could_not_remove_is_tried_again(
     assert store.read(session.id).bridge_project == "bridge"
     assert capsys.readouterr().err == ""
 
-    store.stop(session)
-    assert "shop has stopped, but Docker kept its bridge: no daemon" in (
-        capsys.readouterr().err
-    )
+    with pytest.raises(click.ClickException, match="could not remove its route"):
+        store.stop(session)
     monkeypatch.setattr(
         store.subprocess, "run", lambda command, **o: CompletedProcess(command, 0)
     )
@@ -836,14 +896,19 @@ def test_a_bridge_docker_could_not_remove_is_tried_again(
     assert store.read(session.id).bridge_project is None
 
 
+@pytest.mark.parametrize("act", [store.reap, store.clean, None])
 def test_an_old_record_never_takes_down_the_bridge_of_a_new_run(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, act
 ) -> None:
-    _record(tmp_path, "shop", pid=GONE, bridge_project="bridge", bridge_yaml="x")
-    _record(tmp_path, "shop", bridge_project="bridge", bridge_yaml="x")
-    monkeypatch.setattr(store, "_stop_bridge", lambda item: pytest.fail("taken down"))
+    old = _record(tmp_path, "shop", pid=GONE, bridge_project="bridge", bridge_yaml="x")
+    new = _record(tmp_path, "shop", bridge_project="bridge", bridge_yaml="x")
+    monkeypatch.setattr(
+        store.subprocess, "run", lambda command, **o: pytest.fail("taken down")
+    )
 
-    assert store.reap() == 0
+    act() if act else store.stop(old)
+
+    assert store.read(new.id).bridge_project == "bridge"
 
 
 # --- a forward whose leader is still coming up
@@ -930,6 +995,22 @@ def test_status_tells_what_it_can_without_docker(
     else:
         assert "Hub: unknown" in result.stdout
         assert "Running before the restart" in result.stdout
+
+
+def test_status_copes_with_a_compose_session_and_no_docker_at_all(
+    tmp_path, monkeypatch
+) -> None:
+    def missing(command, **options):
+        raise FileNotFoundError(command[0])
+
+    _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
+    monkeypatch.setattr(store.subprocess, "run", missing)
+
+    result = CliRunner().invoke(cli, ["status", "--json"])
+
+    assert result.exit_code == 1
+    assert "docker is required" in result.stderr
+    assert json.loads(result.stdout)["remembered"][0]["name"] == "shop"
 
 
 def test_status_lists_a_running_application_the_hub_has_dropped(
