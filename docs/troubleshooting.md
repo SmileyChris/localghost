@@ -296,7 +296,8 @@ localghost run --port 6100 -- npx vite --port 6100 --strictPort
 
 A custom command has to listen on the port it is given: include `{port}` in it,
 or pass `--port` to match where it already listens. See
-[Wrapper scripts](running-host-apps.md#wrapper-scripts).
+[Wrapper scripts](running-host-apps.md#wrapper-scripts), and
+[Scripts, just and make](running-host-apps.md#scripts-just-and-make).
 
 ## The OAuth credential was not stored
 

@@ -538,6 +538,26 @@ look like that type. `--port` and a saved port both win over the default.
 uvx localghost run --type vite -- just dev {port}   # port 5173
 ```
 
+### Scripts, just and make
+
+`{port}` is replaced anywhere in the command, so pass it in whatever way the
+script takes it. The script then has to hand it to the server. A default keeps it
+working without localghost:
+
+| Runner | Command after `run --port 8000 --` | In the script |
+| --- | --- | --- |
+| `just` | `just dev {port}` | `dev port="8000":`, then `{{port}}` |
+| `make` | `make dev PORT={port}` | `PORT ?= 8000`, then `$(PORT)` |
+| Script with an argument | `./dev.sh {port}` | `"${1:-8000}"` |
+| Script that reads `PORT` | `env PORT={port} ./dev.sh` | `"${PORT:-8000}"` |
+
+Not `make dev {port}`: `make` takes the number for a second target, and starts the
+server on its default port. A variable needs `env` in front because localghost runs
+the command without a shell.
+
+Give the port only to the server that should answer at the URL. If the script
+starts others beside it, they keep their own.
+
 ## How it works
 
 For host types, `localghost run` creates an ephemeral Caddy bridge container

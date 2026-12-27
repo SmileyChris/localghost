@@ -25,8 +25,12 @@ Put it after `--`, with `{port}` where it takes its port. It needs `--port` or
 
 ```sh
 {localghost} run --detach --port 8000 -- just dev {port}
+{localghost} run --detach --port 8000 -- make dev PORT={port}
 {localghost} run --detach --type vite -- just dev {port}   # Vite's port, 5173
 ```
+
+The script must hand the port to its server. For recipes, and scripts that read
+`PORT`: `{localghost} guide docs running-host-apps scripts-just-and-make`
 
 A plain `run` doesn't remember the command next time; `{localghost} guide save`
 makes it stick.
