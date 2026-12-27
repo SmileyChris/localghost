@@ -645,18 +645,45 @@ def test_what_runs_of_a_project_stays_on_record_if_the_rest_cannot_start(
     assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
+PRIVATE = {"traefik.enable": "true", "io.localghost.tailnet": "false"}
+
+
+@pytest.mark.parametrize("labels", [PRIVATE, {}])
 def test_completing_a_project_takes_off_the_tailnet_what_no_longer_belongs(
-    partial, monkeypatch
+    partial, monkeypatch, labels
 ) -> None:
-    partial["model"]["services"]["api"] = {
-        "labels": {"traefik.enable": "true", "io.localghost.tailnet": "false"}
-    }
-    monkeypatch.setattr(store, "shared_services", lambda project: {"api"})
+    partial["model"]["services"]["api"] = {"labels": labels}
+    monkeypatch.setattr(store, "shared_services", lambda project: {"api", "web"})
 
     result = _restart_shop()
 
-    assert "to take it off the tailnet" in result.output
-    assert "--no-recreate" not in partial["ups"][0]
+    assert "Recreating api, to end its tailnet sharing." in result.output
+    up = ["docker", "compose", "--project-name", "shop", "up"]
+    # Only that one: nothing else that is up may be replaced.
+    assert partial["ups"] == [
+        [*up, "--detach", "--no-deps", "api"],
+        [*up, "--no-recreate", "--detach"],
+    ]
+
+
+def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
+    partial, monkeypatch
+) -> None:
+    run = store.subprocess.run
+
+    def fail(command, **options):
+        if command[:2] == ["docker", "ps"] and "--all" not in command:
+            return CompletedProcess(command, 1, "", "timed out")
+        return run(command, **options)
+
+    monkeypatch.setattr(store.subprocess, "run", fail)
+
+    result = _restart_shop()
+
+    assert result.exit_code == 1
+    assert "Docker could not say which services of shop are shared" in result.output
+    assert partial["ups"] == []
+    assert [item.id for item in store.sessions()] == [partial["old"].id]
 
 
 @pytest.mark.parametrize(
@@ -887,7 +914,7 @@ def test_a_bridge_docker_could_not_remove_is_tried_again(
     assert store.read(session.id).bridge_project == "bridge"
     assert capsys.readouterr().err == ""
 
-    with pytest.raises(click.ClickException, match="could not remove its route"):
+    with pytest.raises(click.ClickException, match="its route could not be removed"):
         store.stop(session)
     monkeypatch.setattr(
         store.subprocess, "run", lambda command, **o: CompletedProcess(command, 0)
@@ -948,6 +975,35 @@ def test_two_commands_at_once_start_a_name_only_once(tmp_path) -> None:
         pytest.fail("started twice")
     thread.join()
     assert list(store.state_dir().glob("*.launch")) == []
+
+
+def test_a_bridge_is_left_alone_while_its_name_is_being_started(
+    tmp_path, monkeypatch
+) -> None:
+    old = _record(tmp_path, "api", mode="forward", cwd=None, pid=GONE,
+                  bridge_project="localghost-forward-api", bridge_yaml="x")  # fmt: skip
+    downs = []
+    monkeypatch.setattr(
+        store.subprocess,
+        "run",
+        lambda command, **o: downs.append(command) or CompletedProcess(command, 0),
+    )
+    with store._launch_lock("api"):
+        # As another command holds it: neither waits, and neither forgets.
+        assert store.reap() == 0
+        assert store.clean() == 0
+    assert (downs, store.read(old.id).bridge_project) == ([], old.bridge_project)
+
+    # On record, but not yet with the bridge it has already brought up.
+    _record(tmp_path, "api", mode="forward", cwd=None)
+    store.reap()
+    assert downs == []
+
+    # A command starting the name itself may clear what was left behind.
+    store.update(store.live("api").id, pid=GONE, identity="other")
+    with store.launching("api"):
+        store.reap()
+    assert len(downs) == 1
 
 
 def test_a_forward_that_never_started_is_not_brought_back(tmp_path, reboot) -> None:

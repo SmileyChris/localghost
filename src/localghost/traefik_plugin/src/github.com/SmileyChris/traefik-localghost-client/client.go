@@ -140,7 +140,7 @@ func (c *client) isFromTailnet(connection net.IP, realIP string) bool {
 	if isTailnet(connection) && !c.isOnOwnNetwork(connection) {
 		return true
 	}
-	return c.identities != nil && c.identities.isGateway(connection)
+	return c.identities != nil && c.identities.mayBeGateway(connection)
 }
 
 // isOnOwnNetwork reports whether ip is on one of Traefik's own networks,

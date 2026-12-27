@@ -2,6 +2,7 @@ package traefik_localghost_client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -56,6 +57,8 @@ type identities struct {
 	cache       map[string]cachedIdentity
 	gateway     []net.IP
 	gatewayTil  time.Time
+	// gatewayFailed is set while the last lookup got no answer at all.
+	gatewayFailed bool
 }
 
 func newIdentities(whoisURL string) *identities {
@@ -72,36 +75,57 @@ func newIdentities(whoisURL string) *identities {
 	return i
 }
 
-// isGateway reports whether ip is the tailnet gateway container. The name is
-// resolved through Docker's DNS. A match is remembered briefly, but an address
-// that doesn't match is always looked up again: the gateway may have just been
-// recreated under it, and must not pass for another container meanwhile.
+// isGateway reports whether ip is known to be the tailnet gateway container.
 func (i *identities) isGateway(ip net.IP) bool {
+	match, _ := i.checkGateway(ip)
+	return match
+}
+
+// mayBeGateway is isGateway for a caller that would sooner turn a container
+// away than let the gateway through: it is also true when nobody can say.
+func (i *identities) mayBeGateway(ip net.IP) bool {
+	match, certain := i.checkGateway(ip)
+	return match || !certain
+}
+
+// checkGateway reports whether ip is the gateway's address, and whether that is
+// certain. The name is resolved through Docker's DNS. A match is remembered
+// briefly, but an address that doesn't match is always looked up again: the
+// gateway may have just been recreated under it, and must not pass for another
+// container meanwhile. Only a lookup that failed is not repeated at once.
+func (i *identities) checkGateway(ip net.IP) (bool, bool) {
 	if ip == nil || i.gatewayHost == "" {
-		return false
+		return false, true
 	}
 	now := i.now()
 	i.mu.Lock()
 	addresses := i.gateway
-	stale := !now.Before(i.gatewayTil)
+	fresh := now.Before(i.gatewayTil)
+	failed := i.gatewayFailed
 	i.mu.Unlock()
-	if stale || !contains(addresses, ip) {
-		found, err := i.resolve(i.gatewayHost)
-		i.mu.Lock()
-		if err == nil {
-			// Two statements on purpose. Traefik interprets this file, and its
-			// interpreter drops the slice when both are assigned in one.
-			i.gateway = found
-			i.gatewayTil = now.Add(identityTTL)
-		} else {
-			// One failed lookup must not make the gateway a stranger: keep the
-			// address it had and ask again shortly.
-			i.gatewayTil = now.Add(gatewayRetry)
-		}
-		addresses = i.gateway
-		i.mu.Unlock()
+	if fresh && (failed || contains(addresses, ip)) {
+		return contains(addresses, ip), !failed
 	}
-	return contains(addresses, ip)
+	found, err := i.resolve(i.gatewayHost)
+	var problem *net.DNSError
+	if errors.As(err, &problem) && problem.IsNotFound {
+		// An answer too: there is no gateway to mistake anything for.
+		found, err = nil, nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	// One field at a time on purpose. Traefik interprets this file, and its
+	// interpreter drops a slice assigned along with something else.
+	if err != nil {
+		// Keep the address it had, and ask again shortly.
+		i.gatewayFailed = true
+		i.gatewayTil = now.Add(gatewayRetry)
+		return contains(i.gateway, ip), false
+	}
+	i.gatewayFailed = false
+	i.gateway = found
+	i.gatewayTil = now.Add(identityTTL)
+	return contains(found, ip), true
 }
 
 func contains(addresses []net.IP, ip net.IP) bool {

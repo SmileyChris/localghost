@@ -113,8 +113,22 @@ def _locked(session_id: str) -> Iterator[None]:
 @contextmanager
 def launching(name: str) -> Iterator[None]:
     """Hold `name` from checking that it is free to recording what took it."""
+    with _launch_lock(name):
+        _launching.add(name)
+        try:
+            yield
+        finally:
+            _launching.discard(name)
+
+
+# The names this process holds, whose bridges are its own to take down.
+_launching: set[str] = set()
+
+
+@contextmanager
+def _launch_lock(name: str, *, wait: bool = True) -> Iterator[None]:
     path = state_dir() / f"{name}.launch"
-    with _holding(path):
+    with _holding(path, wait=wait):
         try:
             yield
         finally:
@@ -122,11 +136,12 @@ def launching(name: str) -> Iterator[None]:
 
 
 @contextmanager
-def _holding(path: Path) -> Iterator[None]:
+def _holding(path: Path, *, wait: bool = True) -> Iterator[None]:
+    """Hold a lock file; without `wait`, BlockingIOError if somebody else does."""
     state_dir().mkdir(parents=True, exist_ok=True)
     while True:
         with path.open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
             try:
                 current = path.stat().st_ino == os.fstat(handle.fileno()).st_ino
             except FileNotFoundError:
@@ -348,7 +363,10 @@ def on_tailnet(session: Session) -> bool:
 
 
 def shared_services(project: str) -> set[str]:
-    """The routed services now running whose labels let the tailnet reach them."""
+    """The routed services now running whose labels let the tailnet reach them.
+
+    Fails if Docker can't say, which is no reason to think there are none.
+    """
     result = subprocess.run(
         [
             "docker", "ps",
@@ -362,6 +380,11 @@ def shared_services(project: str) -> set[str]:
         capture_output=True,
         text=True,
     )  # fmt: skip
+    if result.returncode:
+        raise click.ClickException(
+            f"Docker could not say which services of {project} are shared: "
+            f"{(result.stderr or '').strip()}"
+        )
     rows = [line.partition("\t") for line in result.stdout.splitlines()]
     return {
         service
@@ -595,7 +618,7 @@ def stop(session: Session) -> None:
         noticed=processes.boot_id(),
     )
     raise click.ClickException(
-        f"{session.name} has stopped, but Docker could not remove its route, which "
+        f"{session.name} has stopped, but its route could not be removed, which "
         f"the next command will try again: {problem}"
     )
 
@@ -631,23 +654,20 @@ def reap(starting: str | None = None) -> int:
     # running and the idle bridge stays until then. A bridge made before the
     # healthcheck existed also keeps its route up, answering 502.
     # Supervising the detached process would close that if it matters.
-    records = sessions()
-    dead = [item for item in records if not alive(item) and not is_starting(item)]
+    dead = [item for item in sessions() if not alive(item) and not is_starting(item)]
     _mark_dead_forwards_stopped(dead)
-    # A name's bridge is one Compose project, whichever run of it that serves.
-    needed = {item.bridge_project for item in records if item not in dead}
-    stale = [
-        item
-        for item in dead
-        if item.bridge_project and item.bridge_project not in needed
-    ]
-    # Each bridge is its own Compose project, so they come down together.
+    by_name: dict[str, list[Session]] = {}
+    for item in dead:
+        if item.bridge_project and not _bridge_reused(item):
+            by_name.setdefault(item.name, []).append(item)
+
+    def take_down(named: list[Session]) -> list[Session]:
+        # One Docker would not remove keeps its details, for the next try.
+        return [item for item in named if _stop_bridge(item) is None]
+
+    # Names come down together, but one name's bridges take turns to hold it.
     with ThreadPoolExecutor() as pool:
-        problems = list(pool.map(_stop_bridge, stale))
-    # One Docker would not remove keeps its details, for the next try.
-    stale = [
-        item for item, problem in zip(stale, problems, strict=True) if problem is None
-    ]
+        stale = sum(pool.map(take_down, by_name.values()), [])
     if not stale:
         return 0
     # `sessions stop` and `restart` remove their own bridges, so whatever is
@@ -740,7 +760,12 @@ def _mark_dead_forwards_stopped(dead: list[Session]) -> None:
 def _bridge_reused(session: Session) -> bool:
     """Whether a later run of the same name now routes through this bridge."""
     return any(
-        item.bridge_project == session.bridge_project
+        # A forward's is always named alike, and up before it is on record.
+        (
+            item.bridge_project == session.bridge_project
+            or item.name == session.name
+            and item.mode == session.mode == "forward"
+        )
         and item.id != session.id
         and alive(item)
         for item in sessions()
@@ -748,8 +773,25 @@ def _bridge_reused(session: Session) -> bool:
 
 
 def _stop_bridge(session: Session) -> str | None:
-    """Take a session's bridge down, if it has one; what went wrong, if it did."""
-    if not session.bridge_project or _bridge_reused(session):
+    """Take a session's bridge down, if it has one; what went wrong, if it did.
+
+    A run being started has its bridge up before its record is written, so this
+    keeps off a name while another command starts it. It never waits: two
+    commands could each be starting what the other is clearing away.
+    """
+    if not session.bridge_project:
+        return None
+    if session.name in _launching:
+        return _take_bridge_down(session)
+    try:
+        with _launch_lock(session.name, wait=False):
+            return _take_bridge_down(session)
+    except BlockingIOError:
+        return f"{session.name} is being started by another command"
+
+
+def _take_bridge_down(session: Session) -> str | None:
+    if _bridge_reused(session):
         return None
     command = [
         "docker",

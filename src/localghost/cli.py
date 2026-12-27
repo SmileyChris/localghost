@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -2598,15 +2598,17 @@ def _run(
         partial = _partly_running(project, resolved.root, routed)
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
-        exposed = False
+        exposed: list[str] = []
         if partial is not None:
             info(f"{project} is only partly running; starting the rest of it.")
             # What is up keeps its labels until it is recreated, which can't wait
-            # if they share something that isn't to be shared any more.
-            private = set(routed) - set(services_on_tailnet(model))
-            exposed = bool(private & session_records.shared_services(project))
+            # for one that isn't to be shared any more.
+            private = set(model.get("services") or {}) - set(
+                services_on_tailnet(model)
+            )
+            exposed = sorted(private & session_records.shared_services(project))
             if exposed:
-                info("Recreating what has changed, to take it off the tailnet.")
+                info(f"Recreating {', '.join(exposed)}, to end its tailnet sharing.")
         elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
@@ -2623,7 +2625,7 @@ def _run(
                 shared=shared,
                 routed=routed,
                 partial=partial,
-                recreate=exposed,
+                exposed=exposed,
             )
         return
     plan = resolved.plan
@@ -3316,16 +3318,17 @@ def _run_compose(
     shared: bool = True,
     routed: tuple[str, ...] = (),
     partial: Session | None = None,
-    recreate: bool = False,
+    exposed: Sequence[str] = (),
 ) -> None:
     """`partial` is the session of what already runs of it.
 
-    That stays up as it is, unless `recreate` lets Compose apply what changed.
+    That stays up as it is, but for the services in `exposed`: they run with
+    labels that share them, though the Compose file no longer does.
     """
     title()
     public_origin = _proxy_origin(project)
     command = ["docker", "compose", "--project-name", project, "up"]
-    if partial is not None and not recreate:
+    if partial is not None:
         command.append("--no-recreate")
     if detach:
         command.append("--detach")
@@ -3369,6 +3372,21 @@ def _run_compose(
         if detachable:
             info("Press Ctrl+Z to detach and leave it running.")
         bar.status("starting")
+        if exposed:
+            # On their own and first, so that nothing else is recreated with them.
+            recreated = subprocess.run(
+                [
+                    "docker", "compose", "--project-name", project,
+                    "up", "--detach", "--no-deps", *exposed,
+                ],
+                cwd=cwd,
+                check=False,
+            )  # fmt: skip
+            if recreated.returncode:
+                raise click.ClickException(
+                    f"{', '.join(exposed)} could not be recreated, so the tailnet "
+                    "may still reach it"
+                )
         status: int | None
         try:
             status = (

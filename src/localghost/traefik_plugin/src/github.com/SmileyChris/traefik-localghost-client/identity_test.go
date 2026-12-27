@@ -266,3 +266,28 @@ func TestARecreatedGatewayIsRecognisedAtOnce(t *testing.T) {
 		t.Fatal("its old address still counts as the gateway")
 	}
 }
+
+func TestWithoutAnAnswerAnyContainerMayBeTheGateway(t *testing.T) {
+	now := time.Unix(1000, 0)
+	var failure error = &net.DNSError{Err: "server misbehaving", IsTemporary: true}
+	calls := 0
+	i := newIdentities("http://tailscale-gateway:41824/whois")
+	i.now = func() time.Time { return now }
+	i.resolve = func(string) ([]net.IP, error) { calls++; return nil, failure }
+	other := net.ParseIP("198.18.0.9")
+
+	if !i.mayBeGateway(other) || !i.mayBeGateway(other) {
+		t.Fatal("let through what could be the gateway")
+	}
+	if i.isGateway(other) {
+		t.Fatal("trusted what may not be the gateway")
+	}
+	if calls != 1 {
+		t.Fatalf("asked a failing resolver %d times at once, want 1", calls)
+	}
+	now = now.Add(gatewayRetry)
+	failure = &net.DNSError{Err: "no such host", IsNotFound: true}
+	if i.mayBeGateway(other) {
+		t.Fatal("turned a container away though there is no gateway")
+	}
+}

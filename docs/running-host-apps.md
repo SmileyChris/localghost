@@ -395,7 +395,9 @@ Some things stay as they are:
 A Compose project counts as running when every service the hub routes to is up.
 If a restart policy brought back only some of them, the project is
 `partly running`: `sessions restore`, or `run`, starts the rest without
-stopping or recreating what is up; use `restart` to apply a changed Compose file. To take an application off the list, use
+stopping or recreating what is up; use `restart` to apply a changed Compose file.
+The one exception is a service that is no longer to be shared with your tailnet,
+which is recreated so that this takes effect. To take an application off the list, use
 `sessions stop NAME`, or `sessions forget NAME` to drop it altogether.
 
 Localghost never starts anything when you log in.
