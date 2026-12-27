@@ -148,11 +148,11 @@ def test_manage_group_and_attach_command_are_gone() -> None:
 
 
 @pytest.mark.parametrize("arguments", [[], ["one", "--all"]])
-def test_sessions_stop_requires_exactly_one_target(arguments) -> None:
+def test_sessions_stop_requires_names_or_all(arguments) -> None:
     result = CliRunner().invoke(cli, ["sessions", "stop", *arguments])
 
     assert result.exit_code != 0
-    assert "give a project name, a session ID, or --all" in result.output
+    assert "give project names, session IDs, or --all" in result.output
 
 
 def test_sessions_stop_reports_no_match() -> None:

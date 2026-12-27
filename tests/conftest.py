@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from localghost import feedback, scope
+from localghost import feedback, health, scope
 
 
 @pytest.fixture(autouse=True)
@@ -80,3 +80,13 @@ def no_systemd_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     `test_scope` turns it on where the wrapping itself is the subject.
     """
     monkeypatch.setattr(scope, "_available", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def no_hub_to_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own hub from answering for a test's applications.
+
+    Tests that need an answer put one in place of this; `test_health` asks a
+    server of its own.
+    """
+    monkeypatch.setattr(health, "ask", lambda hostname, *, secure: None)

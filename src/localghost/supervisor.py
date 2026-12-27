@@ -406,7 +406,10 @@ def serve(spec: dict[str, object]) -> int:
         sessions.discard_by_id(spec["session"])
     else:
         # Nobody saw how it ended, so the record stays to find its log by.
-        sessions.mark_ended(spec["session"])
+        sessions.mark_ended(
+            spec["session"],
+            terminated=status in (-signal.SIGTERM, 128 + signal.SIGTERM),
+        )
     return status
 
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import click
 
-from . import registry
+from . import processes, registry
 from .feedback import COMMAND, info, warning
 from .paths import state_directory
 
@@ -32,6 +32,9 @@ _STOP_GRACE_SECONDS = 10
 # The route a forward's leader records as it exits because it was asked to
 # stop, which is how a following terminal tells a stop from a crash.
 STOPPED_ROUTE = "stopped"
+
+# What `compose_state` calls a project with a routed service down.
+PARTLY = "partly running"
 
 
 @dataclass
@@ -57,6 +60,12 @@ class Session:
     # "failing: <why>"; STOPPED_ROUTE once its leader was asked to stop. Last,
     # so older records without it still load.
     route: str = ""
+    # The process `pid` was, so that another given its number isn't taken for it.
+    identity: str = ""
+    # The boot this was last known to run in, and the one in which localghost
+    # first noticed it was down. Together they say what a reboot took with it.
+    boot: str = ""
+    noticed: str = ""
 
     def as_dict(self) -> dict[str, object]:
         return self.__dict__.copy()
@@ -102,6 +111,15 @@ def _locked(session_id: str) -> Iterator[None]:
 _FIELDS = frozenset(item.name for item in fields(Session)) - {"id"}
 
 
+def _load(path: Path) -> Session:
+    # A later version may have added fields; the rest of its record still holds.
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return Session(**{key: payload[key] for key in payload if key in _KNOWN})
+
+
+_KNOWN = _FIELDS | {"id"}
+
+
 def update(session_id: str, **changes: object) -> Session | None:
     """Change only `changes` in a record, or do nothing once it is gone.
 
@@ -109,6 +127,8 @@ def update(session_id: str, **changes: object) -> Session | None:
     the other its route. Each re-reads under the record's lock and writes
     back only its own fields, so neither loses the other's.
     """
+    if changes.get("pid"):
+        changes.setdefault("identity", processes.identity(int(str(changes["pid"]))))
     unknown = set(changes) - _FIELDS
     if unknown:
         raise TypeError(f"not session fields: {', '.join(sorted(unknown))}")
@@ -127,7 +147,7 @@ def sessions() -> list[Session]:
     unreadable = []
     for path in sorted(state_dir().glob("*.json")):
         try:
-            result.append(Session(**json.loads(path.read_text(encoding="utf-8"))))
+            result.append(_load(path))
         except (OSError, ValueError, TypeError) as exc:
             # Dropping the record silently would hide a still-running
             # application from `sessions list`, `stop`, and `clean`.
@@ -170,6 +190,8 @@ def create(
         isolated,
         socket,
         route,
+        processes.identity(pid) if pid else "",
+        processes.boot_id(),
     )
     save(session)
     return session
@@ -204,7 +226,75 @@ def alive(session: Session) -> bool:
         os.kill(session.pid, 0)
     except OSError:
         return False
-    return True
+    if not session.identity:
+        # An older record. Its number can't have lasted from before this boot.
+        return recorded_at(session) >= processes.boot_time()
+    found = processes.identity(session.pid)
+    return not found or found == session.identity
+
+
+def compose_state(project: str) -> str | None:
+    """ "running", "partly running" or "stopped"; None if Docker can't say.
+
+    Partly: something is up, but not everything the hub routes to. A restart
+    policy on only some services leaves a project that way after a reboot.
+    """
+    try:
+        result = subprocess.run(
+            [
+                "docker", "ps", "--all",
+                "--filter", f"label=com.docker.compose.project={project}",
+                "--format",
+                '{{.State}}\t{{.Label "traefik.enable"}}'
+                '\t{{.Label "com.docker.compose.oneoff"}}',
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )  # fmt: skip
+    except OSError:
+        return None
+    if result.returncode:
+        return None
+    rows = [line.split("\t") for line in result.stdout.splitlines()]
+    rows = [row for row in rows if len(row) == 3 and row[2] != "True"]
+    if not any(state == "running" for state, _, _ in rows):
+        return "stopped"
+    routed = [state for state, enabled, _ in rows if enabled == "true"]
+    if all(state == "running" for state in routed):
+        return "running"
+    return PARTLY
+
+
+def state(session: Session) -> str | None:
+    """`compose_state` for any session."""
+    if session.mode == "compose" and session.project and session.detached:
+        return compose_state(session.project)
+    return "running" if alive(session) else "stopped"
+
+
+def restorable() -> list[Session]:
+    """What was running in the background when the machine last went down.
+
+    Not what had already been seen to stop by then, nor what an earlier reboot
+    took and nobody brought back before this one.
+    """
+    boot = processes.boot_id()
+    records = sorted(sessions(), key=recorded_at)
+    found = {
+        item.name: item
+        for item in records
+        if boot
+        and item.detached
+        and item.boot not in ("", boot)
+        and item.noticed in ("", boot)
+    }
+    if not found:
+        return []
+    running = {
+        item.name for item in records if item.name in found and state(item) == "running"
+    }
+    return [found[name] for name in sorted(found) if name not in running]
 
 
 def live(name: str) -> Session | None:
@@ -245,8 +335,7 @@ def discard(session: Session) -> None:
 def read(session_id: str) -> Session | None:
     """The record for `session_id` as now saved, or None once it is gone."""
     try:
-        payload = json.loads(_path(session_id).read_text(encoding="utf-8"))
-        return Session(**payload)
+        return _load(_path(session_id))
     except (OSError, ValueError, TypeError):
         return None
 
@@ -256,8 +345,12 @@ def mark_detached(session_id: str, detached: bool) -> None:
     update(session_id, detached=detached)
 
 
-def mark_ended(session_id: str) -> None:
-    """Keep a finished run's record, with its log, once its route has gone."""
+def mark_ended(session_id: str, *, terminated: bool = False) -> None:
+    """Keep a finished run's record, with its log, once its route has gone.
+
+    `terminated`: by a signal, which is also how a shutdown ends it, so it may
+    be one to restore. One that ended by itself is not.
+    """
     update(
         session_id,
         pid=None,
@@ -265,6 +358,7 @@ def mark_ended(session_id: str) -> None:
         bridge_yaml="",
         socket="",
         detached=True,
+        noticed="" if terminated else processes.boot_id(),
     )
 
 
@@ -366,14 +460,18 @@ def clean(name: str | None = None) -> int:
     return removed
 
 
-def reap() -> int:
+def reap(starting: str | None = None) -> int:
     """Take down bridges left behind by sessions whose application exited.
 
     A detached application that crashes, or every one after a reboot, leaves
     its bridge running. The bridge's healthcheck already takes its route off
     the hub, so the ghost page shows; this removes the container. The record
     stays so its log can still be read.
+
+    The first time after a reboot, this also says what it took down, except
+    `starting`, which is on its way back already.
     """
+    _note_reboot(starting)
     # ponytail: runs only when the CLI is used, so the record keeps saying
     # running and the idle bridge stays until then. A bridge made before the
     # healthcheck existed also keeps its route up, answering 502.
@@ -384,16 +482,17 @@ def reap() -> int:
     if not stale:
         return 0
     # `sessions stop` and `restart` remove their own bridges, so whatever is
-    # left ended some other way: a crash, an exit, a kill, or a reboot.
-    names = sorted({item.name for item in stale})
-    listed = (
-        names[0] if len(names) == 1 else (f"{', '.join(names[:-1])} and {names[-1]}")
-    )
-    routes = "route" if len(names) == 1 else "routes"
-    info(
-        f"Removing {routes} for {listed}, which stopped outside localghost…",
-        err=True,
-    )
+    # left ended some other way: a crash, an exit, or a kill. A reboot has been
+    # reported already.
+    boot = processes.boot_id()
+    names = sorted({item.name for item in stale if item.boot in ("", boot)})
+    if names:
+        routes = "route" if len(names) == 1 else "routes"
+        listed = _listed(names, most=len(names))
+        info(
+            f"Removing {routes} for {listed}, which stopped outside localghost…",
+            err=True,
+        )
     # Each bridge is its own Compose project, so they come down together.
     with ThreadPoolExecutor() as pool:
         list(pool.map(_stop_bridge, stale))
@@ -401,11 +500,58 @@ def reap() -> int:
         update(session.id, bridge_project=None, bridge_yaml="")
         if session.mode == "forward":
             registry.set_forward_state(session.name, "stopped")
-    if len(names) == 1:
+    if not names:
+        pass
+    elif len(names) == 1:
         info(f"Its log is kept: {COMMAND} sessions logs {names[0]}", err=True)
     else:
         info(f"Their logs are kept: {COMMAND} sessions logs NAME", err=True)
     return len(stale)
+
+
+def _note_reboot(starting: str | None) -> None:
+    """Bring each record up to date with this boot; say once what one ended."""
+    boot = processes.boot_id()
+    if not boot:
+        return
+    ended = []
+    for item in sessions():
+        now = state(item)
+        if now == "running":
+            changes: dict[str, object] = {}
+            if item.boot != boot:
+                changes["boot"] = boot
+            if item.noticed:
+                changes["noticed"] = ""
+            if item.pid and not item.identity:
+                changes["identity"] = processes.identity(item.pid)
+            if changes:
+                update(item.id, **changes)
+        elif item.noticed or now is None:
+            continue
+        elif item.boot != boot:
+            update(item.id, noticed=boot)
+            ended.append(item.id)
+        elif now == "stopped" and (item.pid or item.mode != "forward"):
+            # A forward without a pid is only just being started.
+            update(item.id, noticed=boot)
+    names = [
+        item.name for item in restorable() if item.id in ended and item.name != starting
+    ]
+    if names:
+        were = "was" if len(names) == 1 else "were"
+        them = "it" if len(names) == 1 else "them"
+        info(
+            f"{_listed(names)} {were} running before this machine restarted. "
+            f"Bring {them} back with: {COMMAND} sessions restore",
+            err=True,
+        )
+
+
+def _listed(names: list[str], most: int = 4) -> str:
+    if len(names) > most:
+        names = [*names[: most - 1], f"{len(names) - most + 1} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _mark_dead_forwards_stopped(dead: list[Session]) -> None:

@@ -29,6 +29,7 @@ from . import (
     forwarder,
     forwards,
     guide,
+    health,
     picker,
     registry,
     scope,
@@ -92,7 +93,7 @@ from .generator import (
 from .paths import hub_http_port, hub_https_port, state_directory
 from .ports import PortInUse
 from .roots import discover_config, resolve_root
-from .routes import active_routes, proxy_is_running
+from .routes import Route, active_routes, proxy_is_running
 from .runner import (
     GENERIC_NAMES,
     RUN_TYPES,
@@ -269,6 +270,7 @@ def _proxy_status(as_json: bool = False) -> None:
     """Report only observable hub state; never reconcile the hub."""
     running = proxy_is_running()
     remembered = _projects()
+    _add_health(remembered, hub_running=running)
     if as_json:
         payload: dict[str, object] = {
             "hub": "running" if running else "stopped",
@@ -297,7 +299,20 @@ def _proxy_status(as_json: bool = False) -> None:
     idle = not running
     if running:
         try:
-            listed = [(route.hostname, route.location) for route in active_routes()]
+            doing = {
+                str(project["hostname"]): _doing(project)
+                for project in remembered
+                if project["state"] == "running"
+            }
+            listed = [
+                (
+                    route.hostname,
+                    f"{route.location}  ({doing[route.hostname]})"
+                    if doing.get(route.hostname)
+                    else route.location,
+                )
+                for route in active_routes()
+            ]
         except click.ClickException as exc:
             warning("Route listing unavailable", [exc.message])
         else:
@@ -314,6 +329,15 @@ def _proxy_status(as_json: bool = False) -> None:
             label_style="default",
         )
         action("Start the hub", f"{COMMAND} hub up")
+    lost = [project for project in remembered if project["restorable"]]
+    if lost:
+        click.echo()
+        details(
+            [(str(p["hostname"]), _project_where(p)) for p in lost],
+            title="Running before the restart",
+            label_style="default",
+        )
+        action("Bring them back", f"{COMMAND} sessions restore")
     # Running projects are covered above or under Active routes, and a project
     # whose directory has gone cannot be restarted; the rest is `sessions`' job.
     recent = sorted(
@@ -321,6 +345,7 @@ def _proxy_status(as_json: bool = False) -> None:
             project
             for project in remembered
             if project["state"] == "stopped"
+            and not project["restorable"]
             and (project["directory_exists"] or _is_forward_project(project))
         ),
         key=_started_at,
@@ -333,7 +358,8 @@ def _proxy_status(as_json: bool = False) -> None:
             title="Recent projects",
             label_style="default",
         )
-    if len(recent) + (0 if running else len(live)) < len(remembered):
+    shown = len(recent) + len([p for p in lost if p["state"] == "stopped"])
+    if shown + (0 if running else len(live)) < len(remembered):
         action("List all projects", f"{COMMAND} sessions")
     click.echo()
     if idle:
@@ -554,12 +580,8 @@ def _restart_forward(
                 f"{option} does not apply to {entry.name}, a forward; "
                 f"change its port with: {COMMAND} forward {entry.name} PORT"
             )
+    _check_restartable(entry, entry.name)
     port = entry.flags.port
-    if port is None:
-        raise click.ClickException(
-            f"{entry.name} has no remembered port; start it with: "
-            f"{COMMAND} forward {entry.name} PORT"
-        )
     if overrides["dry_run"]:
         info(f"Would forward {entry.name}.localhost to port {port}.")
         return
@@ -584,26 +606,41 @@ def _restart_forward(
     )
 
 
+def _check_restartable(entry: registry.RegistryEntry, name: str) -> None:
+    """Refuse before stopping anything that could not then be started again."""
+    if registry.is_forward(entry):
+        if entry.flags.port is None:
+            raise click.ClickException(
+                f"{entry.name} has no remembered port; start it with: "
+                f"{COMMAND} forward {entry.name} PORT"
+            )
+        return
+    if not Path(entry.directory).is_dir():
+        raise click.ClickException(
+            f"remembered directory '{entry.directory}' no longer exists; "
+            f"forget it with: {COMMAND} sessions forget {entry.name}"
+        )
+    if entry.type == "compose":
+        _refuse_hub_project(name)
+
+
 def _restart_entry(
     ctx: click.Context,
     entry: registry.RegistryEntry,
     *,
     foreground: bool,
+    keep_running: bool = False,
     **overrides: object,
 ) -> None:
     if registry.is_forward(entry):
         _restart_forward(entry, foreground=foreground, **overrides)
         return
+    _check_restartable(entry, str(overrides["name"] or entry.name))
     directory = Path(entry.directory)
-    if not directory.is_dir():
-        raise click.ClickException(
-            f"remembered directory '{directory}' no longer exists; "
-            f"forget it with: {COMMAND} sessions forget {entry.name}"
-        )
-    if entry.type == "compose":
-        # Before stopping anything that could not then be started again.
-        _refuse_hub_project(str(overrides["name"] or entry.name))
     running = live_session(entry.name)
+    if keep_running and running is not None and running.mode == "compose":
+        # `run` starts what is missing of it.
+        running = None
     if running is not None and overrides["dry_run"]:
         # Planned as if it had stopped, which a real restart does first.
         where = "" if running.detached else f", running {_terminal_of(running)}"
@@ -646,7 +683,9 @@ def _restart_entry(
 
 
 @cli.command()
-@click.argument("name", required=False, shell_complete=_complete_project_name)
+@click.argument(
+    "names", nargs=-1, metavar="[NAME]...", shell_complete=_complete_project_name
+)
 @click.option("app_name", "--name", help="Public project name used for NAME.localhost.")
 @click.option(
     "selected_type",
@@ -693,28 +732,169 @@ def _restart_entry(
     is_flag=True,
     help="Do not pin the public URL to the bottom of the terminal.",
 )
+# How `sessions restore` starts what is missing of a partly running project.
+@click.option("keep_running", "--keep-running", is_flag=True, hidden=True)
 @click.pass_context
 def restart(
-    ctx: click.Context, name: str | None, foreground: bool, **overrides: object
+    ctx: click.Context, names: tuple[str, ...], foreground: bool, **overrides: object
 ) -> None:
     """Restart a project, or start a stopped one.
 
     NAME is a project name or session ID. Without it, restart the project in
     the current directory, or pick from the remembered projects. A project
     comes back the way it last ran unless --foreground or --detach says
-    otherwise.
+    otherwise. Several names are restarted one after another, in the
+    background.
     """
     if foreground and overrides["detach"]:
         raise click.UsageError("--foreground and --detach cannot both be given")
     overrides["name"] = overrides.pop("app_name")
     entries = registry.entries()
-    if name is not None:
-        entry = _restart_target(name, entries)
+    if len(names) > 1:
+        _restart_several(ctx, names, entries, foreground=foreground, **overrides)
+        return
+    if names:
+        entry = _restart_target(names[0], entries)
     else:
         entry = _entry_for_directory(entries, Path.cwd()) or _choose_entry(entries)
         if entry is None:
             return
     _restart_entry(ctx, entry, foreground=foreground, **overrides)
+
+
+def _restart_several(
+    ctx: click.Context,
+    names: tuple[str, ...],
+    entries: list[registry.RegistryEntry],
+    *,
+    foreground: bool,
+    **overrides: object,
+) -> None:
+    for option, value in (
+        ("--name", overrides["name"]),
+        ("--type", overrides["selected_type"]),
+        ("--project-root", overrides["root"]),
+        ("--port", overrides["port"]),
+        ("--config", overrides["config"]),
+        ("--foreground", foreground),
+    ):
+        if value:
+            raise click.UsageError(f"{option} applies to one project at a time")
+    # Everything that can be known to fail does so before anything stops.
+    found = {
+        entry.name: entry
+        for entry in (_restart_target(name, entries) for name in names)
+    }
+    for entry in found.values():
+        _check_restartable(entry, entry.name)
+        running = live_session(entry.name)
+        if running is not None and not running.detached:
+            raise click.ClickException(
+                f"{entry.name} is running in the foreground {_terminal_of(running)}; "
+                f"stop it with: {COMMAND} sessions stop {entry.name}"
+            )
+    if overrides["dry_run"]:
+        for number, entry in enumerate(found.values()):
+            if number:
+                # Each plan's bridge is a YAML document of its own.
+                click.echo("---")
+            _restart_entry(ctx, entry, foreground=False, **overrides)
+        return
+    _bring_up(list(found))
+
+
+def _bring_up(names: list[str], *, keep_running: bool = False) -> None:
+    """Start each in the background, then say how every one of them is doing.
+
+    Each start is a `restart` of its own, so one that fails is only reported
+    and the rest still come up. They take turns, as they share the hub.
+    """
+    problems: dict[str, str] = {}
+    before = {item.name: item for item in session_records.restorable()}
+    for name in names:
+        info(f"Starting {name}…", err=True)
+        command = [sys.executable, "-I", "-m", "localghost", "restart", "--detach"]
+        if keep_running:
+            command.append("--keep-running")
+        result = subprocess.run(
+            [*command, "--", name],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        if result.returncode:
+            problems[name] = _last_error(result.stdout)
+            lost = before.get(name)
+            if lost and not any(item.name == name for item in sessions()):
+                # Still one to bring back, once what stopped it is put right.
+                session_records.save(lost)
+    started = [name for name in names if name not in problems]
+    answered = _wait_for(started)
+    records = {name: live_session(name) for name in started}
+    for name in started:
+        if records[name] is None:
+            problems[name] = (
+                f"stopped soon after it started; see: {COMMAND} sessions logs {name}"
+            )
+    width = max(len(name) for name in names)
+    for name in names:
+        if name in problems:
+            continue
+        session = records[name]
+        state = health.RESPONDING if answered.get(name) else "not responding yet"
+        if session.mode == "forward":
+            state = f"forwarding to port {session.port}"
+        styled(
+            [
+                (name.ljust(width) + "  ", "default"),
+                (f"{state}  ", LIME if answered.get(name) else "yellow"),
+                (_proxy_origin(name), "default"),
+            ]
+        )
+    for name, problem in problems.items():
+        failure(f"{name}: {problem}")
+    if problems:
+        raise click.exceptions.Exit(1)
+
+
+def _wait_for(names: list[str]) -> dict[str, bool]:
+    """Which of `names` answer at their URL, giving each time to start."""
+    records = {name: live_session(name) for name in names}
+    compose = {
+        name for name, item in records.items() if item and item.mode == "compose"
+    }
+    listed: list[Route] = []
+    if compose:
+        with suppress(click.ClickException):
+            listed = active_routes()
+    asked = {
+        health.project_hostname(name, listed)
+        if name in compose
+        else f"{name}.localhost": name
+        for name, item in records.items()
+        # A forward's server is somebody else's to start.
+        if item is not None and item.mode != "forward"
+    }
+    found = health.wait(
+        list(asked),
+        secure=_hub_serves_https(),
+        stopped=lambda host: (
+            asked[host] not in compose and live_session(asked[host]) is None
+        ),
+    )
+    return {asked[host]: answered for host, answered in found.items()}
+
+
+def _last_error(output: str) -> str:
+    """What a failed command said was wrong, from everything it printed."""
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    for number in range(len(lines) - 1, -1, -1):
+        if lines[number].startswith("Error: "):
+            return "\n".join([lines[number][len("Error: ") :], *lines[number + 1 :]])
+    return "\n".join(lines[-3:]) or "could not be started"
 
 
 cli.add_command(
@@ -760,7 +940,9 @@ def _projects() -> list[dict[str, object]]:
                     "detached": session.detached,
                 }
             )
+    lost = {item.name for item in session_records.restorable()}
     for project in projects:
+        project["restorable"] = project["name"] in lost
         named = [item for item in records if item.name == project["name"]]
         running = next((item for item in named if session_alive(item)), None)
         latest = running or (find_session(str(project["name"])) if named else None)
@@ -772,8 +954,61 @@ def _projects() -> list[dict[str, object]]:
         project["session"] = latest.as_dict() if latest else None
         if latest:
             # Internal, and by far the bulk of the JSON this feeds.
-            del project["session"]["bridge_yaml"]
+            for field in ("bridge_yaml", "identity", "boot", "noticed"):
+                del project["session"][field]
     return projects
+
+
+def _add_health(projects: list[dict[str, object]], *, hub_running: bool) -> None:
+    """Note how each running project is doing, and since when it has been up.
+
+    `health` is None for a stopped one, or when there is no hub to ask.
+    """
+    ask: dict[str, float] = {}
+    asked: dict[str, str] = {}
+    listed: list[Route] | None = None
+    for project in projects:
+        project["health"] = project["up_since"] = None
+        if project["state"] != "running":
+            continue
+        name = str(project["name"])
+        started = health.started_at(project["last_started"])
+        project["up_since"] = (
+            datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")
+            if started
+            else None
+        )
+        if not hub_running:
+            continue
+        hostname = str(project["hostname"])
+        session = project["session"]
+        if isinstance(session, dict) and session["mode"] == "compose":
+            if session_records.compose_state(name) == session_records.PARTLY:
+                project["health"] = session_records.PARTLY
+                continue
+            if listed is None:
+                try:
+                    listed = active_routes()
+                except click.ClickException:
+                    listed = []
+            hostname = health.project_hostname(name, listed)
+        elif _project_state(project) != "running":
+            # A forward with nothing to forward to yet, which says so itself.
+            continue
+        ask[hostname] = started
+        asked[name] = hostname
+    found = health.check(ask, secure=_hub_serves_https())
+    for project in projects:
+        if project["name"] in asked:
+            project["health"] = found[asked[str(project["name"])]]
+
+
+def _doing(project: dict[str, object]) -> str:
+    """ "responding, up 3 hours", or as much of that as is known."""
+    parts = [project["health"]]
+    if project["up_since"] and project["health"] != health.STARTING:
+        parts.append(health.uptime(health.started_at(project["up_since"])))
+    return ", ".join(str(part) for part in parts if part)
 
 
 def _forward_target(port: object) -> str:
@@ -839,6 +1074,7 @@ def _sessions_list(as_json: bool, state: str | None = None) -> None:
         for project in _projects()
         if state is None or project["state"] == state
     ]
+    _add_health(projects, hub_running=True)
     if as_json:
         click.echo(json.dumps(projects, indent=2))
         return
@@ -858,7 +1094,11 @@ def _sessions_list(as_json: bool, state: str | None = None) -> None:
         if state is None:
             cells.append((_project_state(project), LIME if running else quiet))
         if state != "stopped":
+            poorly = project["health"] in (
+                health.SILENT, health.SLOW, session_records.PARTLY,
+            )  # fmt: skip
             cells.append((_project_mode(project), quiet))
+            cells.append((_doing(project), "yellow" if poorly else quiet))
         rows.append((project, quiet, cells))
     widths = [
         max(len(cells[column][0]) for _, _, cells in rows)
@@ -1014,17 +1254,25 @@ def sessions_attach(target: str) -> None:
 
 
 @sessions_group.command("stop")
-@click.argument("target", required=False, shell_complete=_complete_project_name)
+@click.argument(
+    "names", nargs=-1, metavar="[TARGET]...", shell_complete=_complete_project_name
+)
 @click.option("--all", "stop_all", is_flag=True, help="Stop every session.")
-def sessions_stop(target: str | None, stop_all: bool) -> None:
-    """Stop one session, by project name or session ID, or every one with --all.
+def sessions_stop(names: tuple[str, ...], stop_all: bool) -> None:
+    """Stop sessions, by project name or session ID, or every one with --all.
 
     A host session is asked to exit with SIGTERM and force-quit with SIGKILL
     after a grace period; its bridge is removed either way.
     """
-    if bool(target) == stop_all:
-        raise click.UsageError("give a project name, a session ID, or --all")
-    targets = sessions() if stop_all else [_target_session(target, running=True)]
+    if bool(names) == stop_all:
+        raise click.UsageError("give project names, session IDs, or --all")
+    # Every name is looked up before anything stops, and stopped only once.
+    found = (
+        sessions()
+        if stop_all
+        else [_target_session(name, running=True) for name in names]
+    )
+    targets = list({item.id: item for item in found}.values())
     if not targets:
         raise click.ClickException("no matching managed session")
     stopped = 0
@@ -1041,6 +1289,35 @@ def sessions_stop(target: str | None, stop_all: bool) -> None:
         success(f"Stopped {stopped} session(s).")
     if failures:
         raise click.ClickException("; ".join(failures))
+
+
+@sessions_group.command("restore")
+@click.option(
+    "dry_run",
+    "--dry-run",
+    is_flag=True,
+    help="List what would be brought back without starting anything.",
+)
+def sessions_restore(dry_run: bool) -> None:
+    """Bring back what a restart of this machine took down.
+
+    Starts, in the background, every project and forward that was running in
+    the background when the machine last went down. Whatever had already
+    stopped by then stays stopped, as does whatever ran in a terminal.
+    """
+    reap_sessions()
+    lost = [item.name for item in session_records.restorable()]
+    if not lost:
+        info("Nothing to bring back: no restart has taken anything down.")
+        return
+    if dry_run:
+        info("Would bring back:", err=True)
+        for name in lost:
+            click.echo(name)
+        return
+    # Once for all of them, and first: without Docker none could start.
+    _run_proxy("up", https_enabled=_https_configured())
+    _bring_up(lost, keep_running=True)
 
 
 @sessions_group.command("forget")
@@ -2224,12 +2501,18 @@ def _run(
         # Same guard as the host branch below: a second run of a stack that
         # is already running would add a second session record to the same
         # containers, and stopping either would take the whole stack down.
-        if _already_serving(
+        partial = _partly_running(project, resolved.root)
+        if partial is not None:
+            info(f"{project} is only partly running; starting the rest of it.")
+        elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
             return
-        reap_sessions()
+        reap_sessions(project)
         clean_sessions(project)
+        if partial is not None:
+            # Recorded again below; two records would each stop the stack.
+            discard_session(partial)
         _record_registry(resolved, detached=detach, flags=flags)
         _run_compose(
             resolved.root,
@@ -2262,7 +2545,7 @@ def _run(
     if django_warnings:
         warning("Django settings", django_warnings)
     _print_run_plan(plan, dry_run=False, detach=detach)
-    reap_sessions()
+    reap_sessions(plan.name)
     clean_sessions(plan.name)
     _record_registry(resolved, detached=detach, flags=flags)
     if detach:
@@ -2393,7 +2676,7 @@ def _launch_forward(name: str, port: int, *, background: bool, bar: bool) -> Non
     collision = find_route_collision(name)
     if collision:
         _reclaim_route(collision, name)
-    reap_sessions()
+    reap_sessions(name)
     clean_sessions(name)
     _run_proxy("up", https_enabled=_https_configured())
     registry.record_forward(name, port, detached=background)
@@ -2599,6 +2882,20 @@ def _already_serving(
         return True
     _report_live_session(session, refuse=refuse)
     return True
+
+
+def _partly_running(project: str, directory: Path) -> Session | None:
+    """The background session of a Compose project with some of it down."""
+    session = live_session(project)
+    if (
+        session is not None
+        and session.mode == "compose"
+        and session.detached
+        and Path(session.cwd).resolve() == directory.resolve()
+        and session_records.state(session) == session_records.PARTLY
+    ):
+        return session
+    return None
 
 
 def _attach_session(session: Session) -> None:
@@ -3057,8 +3354,12 @@ def _tailnet_forces_https() -> bool:
     return False
 
 
+def _hub_serves_https() -> bool:
+    return _https_configured() or _tailnet_forces_https()
+
+
 def _proxy_origin(hostname: str) -> str:
-    https_enabled = _https_configured() or _tailnet_forces_https()
+    https_enabled = _hub_serves_https()
     port = hub_https_port() if https_enabled else hub_http_port()
     default_port = 443 if https_enabled else 80
     suffix = "" if port == default_port else f":{port}"

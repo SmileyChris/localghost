@@ -1,0 +1,127 @@
+"""How an application is doing, as asked of the hub."""
+
+import threading
+import time
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from localghost import health, processes
+from localghost.routes import Route
+
+# Before conftest puts a stand-in there for every test.
+ASK = health.ask
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    """A stand-in hub answering each hostname with the status it is given."""
+    answers: dict[str, int] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status = answers.get(self.headers["Host"], 503)
+            if status == 0:
+                time.sleep(0.5)
+                status = 200
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *arguments) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("LOCALGHOST_HTTP_PORT", str(server.server_port))
+    monkeypatch.setattr(health, "ask", ASK)
+    yield answers
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("status", [200, 302, 404, 500])
+def test_any_answer_of_its_own_counts_as_responding(hub, status) -> None:
+    hub["shop.localhost"] = status
+
+    assert health.check({"shop.localhost": 0.0}, secure=False) == {
+        "shop.localhost": "responding"
+    }
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_silence_is_starting_at_first_and_a_problem_later(hub, status) -> None:
+    hub["new.localhost"] = hub["old.localhost"] = status
+
+    found = health.check(
+        {"new.localhost": time.time(), "old.localhost": time.time() - 60},
+        secure=False,
+    )
+
+    assert found == {"new.localhost": "starting", "old.localhost": "not responding"}
+
+
+def test_an_answer_that_takes_too_long_is_not_called_silence(hub, monkeypatch) -> None:
+    monkeypatch.setattr(health, "_TIMEOUT", 0.1)
+    hub["slow.localhost"] = 0
+
+    assert health.check({"slow.localhost": 0.0}, secure=False) == {
+        "slow.localhost": "slow to respond"
+    }
+
+
+def test_nothing_is_said_without_a_hub_to_ask(hub, monkeypatch) -> None:
+    monkeypatch.setenv("LOCALGHOST_HTTP_PORT", "1")
+
+    assert health.check({"shop.localhost": 0.0}, secure=False) == {
+        "shop.localhost": None
+    }
+
+
+def test_waiting_ends_for_one_that_stopped_and_one_that_answers(hub) -> None:
+    hub["up.localhost"] = 200
+    began = time.monotonic()
+
+    found = health.wait(
+        ["up.localhost", "crashed.localhost"],
+        secure=False,
+        stopped=lambda hostname: hostname == "crashed.localhost",
+    )
+
+    assert found == {"up.localhost": True, "crashed.localhost": False}
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize(
+    ("ago", "expected"),
+    [
+        (timedelta(seconds=5), "just started"),
+        (timedelta(minutes=1), "up 1 minute"),
+        (timedelta(minutes=59), "up 59 minutes"),
+        (timedelta(hours=1), "up 1 hour"),
+        (timedelta(hours=30), "up 1 day"),
+        (timedelta(days=9), "up 9 days"),
+    ],
+)
+def test_uptime_is_told_in_its_largest_unit(ago, expected) -> None:
+    assert health.uptime(time.time() - ago.total_seconds() - 1) == expected
+
+
+def test_an_application_has_not_been_up_longer_than_the_machine(monkeypatch) -> None:
+    monkeypatch.setattr(processes, "boot_time", lambda: 5_000.0)
+
+    assert health.started_at(datetime.fromtimestamp(1_000).isoformat()) == 5_000
+    assert health.started_at(datetime.fromtimestamp(9_000).isoformat()) == 9_000
+    assert health.started_at(None) == 5_000
+
+
+def test_a_compose_project_is_judged_by_a_hostname_it_routes() -> None:
+    routes = [
+        Route("api.localhost", "shop / api"),
+        Route("blog.localhost", "blog / web"),
+        Route("www.localhost", "shop / web"),
+    ]
+
+    assert health.project_hostname("blog", routes) == "blog.localhost"
+    assert health.project_hostname("shop", routes) == "api.localhost"
+    assert health.project_hostname("other", routes) == "other.localhost"

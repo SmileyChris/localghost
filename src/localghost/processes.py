@@ -1,0 +1,60 @@
+"""Telling one process, and one boot of the machine, from another.
+
+A pid alone names a process only while it lives: numbers are reused, most of
+all across a reboot, where a recorded one may belong to any other program.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from functools import cache
+from pathlib import Path
+
+
+@cache
+def boot_id() -> str:
+    """An identifier for this boot, or "" where the system offers none."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return _output(["sysctl", "-n", "kern.bootsessionuuid"])
+
+
+@cache
+def boot_time() -> float:
+    """When this boot began, as a Unix time, or 0.0 when unknown."""
+    try:
+        stat = Path("/proc/stat").read_text()
+    except OSError:
+        stat = _output(["sysctl", "-n", "kern.boottime"])
+    found = re.search(r"^btime (\d+)|\bsec = (\d+)", stat, re.M)
+    return float(found[1] or found[2]) if found else 0.0
+
+
+def identity(pid: int) -> str:
+    """What sets `pid` apart from any other process that ever has its number.
+
+    Its start time, within this boot. "" when it can't be read, which says
+    nothing either way.
+    """
+    if sys.platform.startswith("linux"):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+        except OSError:
+            return ""
+        # The command name, in parentheses, may itself hold spaces and ")".
+        fields = stat.rpartition(")")[2].split()
+        started = fields[19] if len(fields) > 19 else ""
+    else:
+        started = _output(["ps", "-o", "lstart=", "-p", str(pid)])
+    return f"{boot_id()}:{started}" if started else ""
+
+
+def _output(command: list[str]) -> str:
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""

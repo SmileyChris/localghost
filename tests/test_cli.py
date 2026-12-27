@@ -196,6 +196,9 @@ def test_status_lists_only_recent_restartable_projects(monkeypatch) -> None:
     def project(name, day, state="stopped", exists=True):
         return {
             "hostname": f"{name}.localhost",
+            "name": name,
+            "session": None,
+            "restorable": False,
             "directory": f"/src/{name}",
             "last_started": f"2026-10-{day:02d}T12:00:00+13:00",
             "state": state,
@@ -235,6 +238,8 @@ def test_status_survives_unreadable_start_times(monkeypatch) -> None:
     projects = [
         {
             "hostname": f"p{index}.localhost",
+            "name": f"p{index}",
+            "restorable": False,
             "directory": f"/src/p{index}",
             "last_started": stamp,
             "state": "stopped",
@@ -257,6 +262,8 @@ def test_status_points_at_sessions_when_nothing_recent_is_shown(monkeypatch) -> 
     monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
     gone = {
         "hostname": "gone.localhost",
+        "name": "gone",
+        "restorable": False,
         "directory": "/src/gone",
         "last_started": "2026-10-01T12:00:00+13:00",
         "state": "stopped",

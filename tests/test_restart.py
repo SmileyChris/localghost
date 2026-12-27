@@ -227,7 +227,7 @@ def started(monkeypatch) -> list:
     """Let a real `run --detach` get as far as starting the application."""
     calls: list = []
     monkeypatch.setattr(cli_module, "find_route_collision", lambda name: None)
-    monkeypatch.setattr(cli_module, "reap_sessions", lambda: None)
+    monkeypatch.setattr(cli_module, "reap_sessions", lambda starting: None)
     monkeypatch.setattr(cli_module, "clean_sessions", lambda name: 0)
     monkeypatch.setattr(cli_module, "live_session", lambda name: None)
     monkeypatch.setattr(
