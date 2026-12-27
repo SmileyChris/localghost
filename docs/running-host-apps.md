@@ -305,7 +305,8 @@ shell back. Closing the terminal does the same. The application never notices,
 because a run started from a terminal lives in a small background process with
 the application on a pseudo-terminal, and your terminal is only connected to it.
 `localghost sessions attach NAME`, or plain `localghost run` in the project,
-brings it back. A foreground run is recorded and logged like any other, so
+brings it back; `localghost run --detach` leaves it in the background and says
+it is already running. A foreground run is recorded and logged like any other, so
 `sessions`, `sessions logs`, `sessions stop`, and `restart` work on it from
 another terminal.
 

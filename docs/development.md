@@ -133,15 +133,20 @@ to refute claims rather than confirm them. Look hardest at claims that fail in
 some ordinary case an agent would meet, at differences between host, Compose
 and forward projects, and at advice that contradicts another card.
 
-Read only: do not edit files. You may run harmless commands with
-`uv run localghost ...`, such as `--help`, `guide`, `status --json` and
-`--dry-run`. Do not start, stop, restart or forget any project, and do not run
-`hub`, `trust` or `tailscale` commands that change anything: the hub may be in
-use by other projects.
+Do not edit this repository. Run localghost with
+`uv run --frozen --no-sync localghost ...`. Commands that only read, such as
+`--help`, `guide`, `status --json` and `run --dry-run`, are fine. To try anything
+more, use scratch projects in a temporary directory, with LOCALGHOST_STATE_DIR
+pointing at another one and a stub `docker` first on PATH that passes on
+read-only commands and refuses the rest. The hub may be in use, so do not start,
+stop, restart or forget any existing project, and do not run `hub`, `trust` or
+`tailscale` commands that change anything. Settle what you can't try this way by
+reading, and say so.
 
 Report only problems, most harmful first. For each, give the card and exact
 sentence, what is actually true with file:line evidence, whether you ran it or
-only read it, and a corrected sentence. Then list behavior the cards omit that
+only read it, and a corrected sentence. Where the card describes what the
+command should do, call it a likely code bug instead. Then list behavior the cards omit that
 would change what an agent does. Finish with roughly how many claims you
 checked. If a card is right, say so in one line.
 ```

@@ -640,3 +640,43 @@ def test_save_keeps_local_settings_out_of_the_shared_file(
         assert Path(".gitignore").read_text(encoding="utf-8") == (
             "node_modules\n.localghost.local.toml\n"
         )
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_save_keeps_the_root_a_config_already_has(
+    monkeypatch, tmp_path, local
+) -> None:
+    (tmp_path / "site-src").mkdir()
+    (tmp_path / "site-src" / "index.html").write_text("hi")
+    config = tmp_path / ".localghost.toml"
+    config.write_text('[run]\ntype = "html"\nroot = "site-src"\n')
+
+    result = CliRunner().invoke(
+        cli,
+        ["save", "-C", str(tmp_path), "--no-input", "--port", "8499"]
+        + ["--local" if local else "--extend"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert config.read_text().count('root = "site-src"') == 1
+    assert ("port = 8499" in config.read_text()) is not local
+    again = CliRunner().invoke(cli, ["run", "-C", str(tmp_path), "--dry-run"])
+    assert again.exit_code == 0, again.output
+    assert "8499" in again.output
+
+
+def test_pinning_compose_keeps_the_name_and_root_already_saved(tmp_path) -> None:
+    from localghost import cli as cli_module
+
+    config = tmp_path / ".localghost.toml"
+    config.write_text('[run]\nname = "kept"\nroot = "deploy"\nport = 8000\n')
+
+    cli_module._pin_compose_type(
+        tmp_path, extend=True, dry_run=False, interactive=False
+    )
+
+    # A different name would start a different Compose project; a port is
+    # refused for Compose.
+    assert config.read_text() == (
+        '[run]\ntype = "compose"\nname = "kept"\nroot = "deploy"\n'
+    )

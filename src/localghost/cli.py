@@ -2139,7 +2139,7 @@ def run(
             refuse=bool(command) or isolate or any(
                 value is not None for value in (name, selected_type, port, config)
             ),
-            may_attach=not dry_run,
+            may_attach=not (dry_run or detach),
         )  # fmt: skip
 
 
@@ -2233,7 +2233,7 @@ def _run(
         plan.name,
         plan.project_root or resolved.cwd,
         refuse=resolved.explicit_run_settings,
-        may_attach=not dry_run,
+        may_attach=not (dry_run or detach),
     ):
         return
     if dry_run:
@@ -4102,7 +4102,9 @@ def _pin_compose_type(
     `-f/--file` or `--output`: an explicit file stack is inspected from the
     invocation directory, which is not necessarily a project root.
     """
-    config = RunConfig(type="compose")
+    # The rest of an existing file is for a host run, which Compose would refuse.
+    existing = load_config(root / CONFIG_NAME, local=False)
+    config = RunConfig(type="compose", name=existing.name, root=existing.root)
     if dry_run:
         _preview(root / CONFIG_NAME, render_run_config(config))
         return
@@ -4213,6 +4215,12 @@ def _persist_resolved_application(
         source_command=resolved.command,
     )
     target = resolved.config_file or resolved.root / CONFIG_NAME
+    configured_root = load_config(target, local=local).root
+    if configured_root is not None:
+        # Without it the file would no longer find the application it configures.
+        if (target.parent / configured_root).resolve() != resolved.root.resolve():
+            configured_root = os.path.relpath(resolved.root, target.parent)
+        saved_config = replace(saved_config, root=configured_root)
     if local:
         shared = load_config(target, local=False)
         blank = RunConfig()

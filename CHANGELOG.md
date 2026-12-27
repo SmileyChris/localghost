@@ -35,6 +35,11 @@ uses [Semantic Versioning](https://semver.org/).
   Both need a native Linux Docker daemon.
 - A detached application stayed unreachable if something briefly tested its port
   just before it started.
+- `run --detach` no longer holds a terminal when the application is already
+  running in the background. It connected to it, as a plain `run` does.
+- `save --extend` keeps `root` in `.localghost.toml`. It dropped the setting, so
+  the next `run` could not find the application. `save --type compose --extend`
+  keeps `root` and `name` too.
 - `save --isolate` on a detected project type saved a random host port as the
   application's own port. Correct the `port` in a config saved that way by hand.
 

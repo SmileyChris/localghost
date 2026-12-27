@@ -31,8 +31,10 @@ but `command` needs `port` or `type`. An unknown key is an error.
   command with `{port}`, which moves to the next free one. If the default was busy
   when you saved, the file holds the port it moved to; check it.
 - An existing file is not changed without `--extend`, which keeps a `.bak` copy.
+  Comments inside `[run]` are lost.
 - `--local` saves personal settings to the uncommitted `.localghost.local.toml`:
-  `{localghost} save --local --port 8401`. It updates that file in place.
+  `{localghost} save --local --port 8401`. It updates that file in place,
+  and may add it to `.gitignore`.
 - Command-line options win over the files, and the files win over detection.
 
 Compose projects are saved differently: `{localghost} guide compose`. A lone

@@ -9,24 +9,30 @@ A Compose project needs routing labels once. `save` writes them to
 {localghost} run --detach
 ```
 
-Don't add `--run` to `save`; it holds your shell. Leave out
-`--service` and `--port` to let localghost choose, and check its choice in the
-preview. It stops with an error if it can't tell. If the project
-already has an override file, `save` names the one to update:
+Don't add `--run` to `save`; it holds your shell. Leave out `--service` and
+`--port` to let localghost choose, and check its choice in the preview: it always
+picks a service, even on a tie. If the project already has an override file,
+`save` names the one to update:
 
 ```sh
 {localghost} save --output docker-compose.override.yml --extend --no-input
 ```
 
-`run` calls `docker compose up`. Running `docker compose up` yourself also
-works once the hub is up: `{localghost} hub up`.
+## Manage it
+
+- `sessions stop` and `restart` run `docker compose down`: the whole stack stops,
+  databases included, and its logs go. Named volumes stay.
+- If the image changed, run `docker compose -p NAME build` before `restart`.
+- Always pass `-p NAME` when you use `docker compose` yourself, or you may get a
+  second project with empty volumes. `up` needs the hub: `{localghost} hub up`.
+- A stack started that way is in `{localghost} status`, not in `sessions list`.
 
 ## Rules
 
-- NAME is `COMPOSE_PROJECT_NAME` (environment or `.env`), then `name:` in the
-  Compose file, then the folder name. A project whose volumes are under its folder
-  name keeps that; `run` says so. `run --name` overrides it; `save --name` is
-  refused.
+- NAME is `name` in `.localghost.toml`, then `COMPOSE_PROJECT_NAME`
+  (environment or `.env`), then `name:` in the Compose file, then the folder name.
+  A project whose volumes are under its folder name keeps that; `run` says so.
+  `run --name` overrides it; `save --name` is refused. If the folder name has a `_`, set `COMPOSE_PROJECT_NAME` in `.env`.
 - If `run` can't tell which project holds the data, or another checkout uses the
   `name:`, it stops and asks for `--name`. The wrong one starts with empty volumes
   or takes over the other's, so ask the user unless it is clear.

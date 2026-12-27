@@ -521,8 +521,9 @@ def test_detaching_offers_only_attach_from_another_directory(
     assert "Bring it back: localghost sessions attach demo" in output
 
 
-def test_plain_run_attaches_to_a_detected_project_it_detached_from(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("args", [[], ["--detach"]])
+def test_only_a_plain_run_attaches_to_a_project_running_in_the_background(
+    tmp_path, monkeypatch, args
 ) -> None:
     project = tmp_path / "blog"
     project.mkdir()
@@ -536,10 +537,11 @@ def test_plain_run_attaches_to_a_detected_project_it_detached_from(
     attached = []
     monkeypatch.setattr(cli_module, "_attach_session", attached.append)
 
-    result = CliRunner().invoke(cli, ["run"])
+    result = CliRunner().invoke(cli, ["run", *args])
 
     assert result.exit_code == 0, result.output
-    assert [item.id for item in attached] == [session.id]
+    assert [item.id for item in attached] == ([] if args else [session.id])
+    assert ("already running" in result.output) is bool(args)
 
 
 def test_logs_keep_colour_but_not_cursor_movement() -> None:

@@ -12,10 +12,11 @@ project files.
 
 ## Name
 
-NAME is the project folder's name. A generic folder such as `web` or `frontend`
-inside a repository uses its parent's name. Override it with `--name`. If
-another checkout already serves the name, start this one with a different
-`--name`; don't stop the other. A name can't contain `_`.
+NAME is `--name`, then `name` in `.localghost.toml`, then `COMPOSE_PROJECT_NAME`
+(environment or `.env`), then the project folder's name. A generic folder such as
+`web` or `frontend` inside a repository uses its parent's name. A name can't
+contain `_`. If another checkout already serves the name, start this one with a
+different `--name`; don't stop the other.
 
 ## Any other command
 
@@ -33,13 +34,14 @@ With `{port}`, a busy port moves to the next free one. Without it, the command
 must already listen on `--port`, and a busy port is an error.
 
 A `dev` script that wraps another script must pass its arguments on (`"$@"`),
-or the server starts on the wrong port. The URL stays
-503, and on Linux the log says so after about ten seconds.
+or the server starts on the wrong port. The URL usually stays 503. With native
+Docker on Linux the log says so after about ten seconds, and a detected Vite or
+Astro app may be routed anyway.
 
 ## Several servers that need fixed ports
 
-On Linux with pasta installed, `--isolate` gives the run its own network, so
-each server keeps its usual port:
+On Linux with pasta installed, `--isolate` gives the run its own network, so each
+server keeps its usual port. Without pasta it warns and runs normally:
 
 ```sh
 {localghost} run --detach --isolate
@@ -57,6 +59,10 @@ Host services such as a local database are then not on 127.0.0.1, and only the
 {localghost} sessions stop NAME
 ```
 
-Logs keep earlier runs, so read the end. `restart` reuses the options the app was
-started with, reads `.localghost.toml` again, and also starts a stopped app. For
-Compose, run `docker compose build` first if the image changed.
+- Host logs keep earlier runs, so read the end. `sessions stop` ends access to
+  them, so read them first.
+- `restart` also starts a stopped app. It reads `.localghost.toml` again, but the
+  name and options the app was started with win. To change those, stop it and
+  use `run`.
+- If `restart` says the app runs in someone's terminal, ask before stopping it.
+- For Compose, see `{localghost} guide compose` first.
