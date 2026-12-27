@@ -23,7 +23,7 @@ needs none of it; start at the [home page](index.md) instead.
 - `src/localghost/guide_cards/` holds the text of `localghost guide`, written for
   AI agents. Update the matching card when behavior changes. Tests check that
   the commands and options in the cards exist and that each card stays short,
-  but not that the prose is right.
+  but not that the prose is right. See [Fact-checking the agent guide](#fact-checking-the-agent-guide).
 
 The hub Compose file must not gain application-specific mounts, state, or
 configuration files. Consumers rely on the fixed `localghost` project and
@@ -112,6 +112,43 @@ guard described above.
 CI should retain the default port-80 run because loopback publication on the
 public default is part of the release contract.
 
+## Fact-checking the agent guide
+
+Agents act on `localghost guide` without checking it, so a wrong sentence there
+does more harm than one in these docs. When the cards or the behavior they
+describe have changed since the last release, give this prompt to a coding agent
+that didn't write the change, from the root of this repository:
+
+```text
+Fact-check the text of the `localghost guide` command. The cards are
+src/localghost/guide_cards/*.md, rendered by src/localghost/guide.py. They tell
+AI agents how to use the localghost CLI, so a false or misleading sentence makes
+agents do the wrong thing.
+
+Go through every factual claim in every card, including table rows, comments
+beside commands, quoted error messages, default behavior, and what a command
+does with no terminal attached. Check each against the implementation in
+src/localghost. The code is the authority; docs/ may itself be out of date. Try
+to refute claims rather than confirm them. Look hardest at claims that fail in
+some ordinary case an agent would meet, at differences between host, Compose
+and forward projects, and at advice that contradicts another card.
+
+Read only: do not edit files. You may run harmless commands with
+`uv run localghost ...`, such as `--help`, `guide`, `status --json` and
+`--dry-run`. Do not start, stop, restart or forget any project, and do not run
+`hub`, `trust` or `tailscale` commands that change anything: the hub may be in
+use by other projects.
+
+Report only problems, most harmful first. For each, give the card and exact
+sentence, what is actually true with file:line evidence, whether you ran it or
+only read it, and a corrected sentence. Then list behavior the cards omit that
+would change what an agent does. Finish with roughly how many claims you
+checked. If a card is right, say so in one line.
+```
+
+Reproduce a reported problem before changing a card. A finding can also mean that
+the behavior is wrong rather than the text.
+
 ## Documentation
 
 Documentation is built with [Zensical](https://zensical.org/). Preview it
@@ -181,7 +218,8 @@ does not support account username-and-password uploads; use an API token.
 
 1. Review dependency changes and security implications, including the Traefik
    hub image and generated Caddy host-bridge image.
-2. Run static validation and the local integration suite.
+2. Run static validation and the local integration suite. If the agent guide or
+   the behavior it describes changed, [fact-check it](#fact-checking-the-agent-guide).
 3. Pilot two independent checkouts with unique Compose project names (e.g. two
    checkouts of the same application).
 4. Update `CHANGELOG.md` and `pyproject.toml` version, and all example version

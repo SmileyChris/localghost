@@ -36,10 +36,11 @@ works once the hub is up: `{localghost} hub up`.
 
 ## A second web service
 
-Serve it at http://mail.NAME.localhost by adding this to the service in the
-override file:
+`save` routes one service. To serve another at http://mail.NAME.localhost, add it
+by hand under `services:` in the override file, using its name from the base file:
 
 ```yaml
+  mail:
     networks: [default, localghost]
     labels:
       - "traefik.enable=true"

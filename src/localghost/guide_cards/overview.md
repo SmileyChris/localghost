@@ -29,6 +29,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://NAME.localhost
 2. "Started" is not "ready". The URL returns 503 or 502 for the first seconds.
    Retry for up to 30 seconds, then read the logs.
 3. Use the printed Public URL, not the host port, which can change between runs.
+   It is https:// once trust is set up; http:// works too.
 4. If the app is already running from this directory, reuse it. If its name is
    running from another one, start yours with a different `--name`.
 5. The hub is shared by every project on this machine. Don't run `hub down` or
@@ -50,7 +51,8 @@ Every command also has `--help`.
 
 ## Tell future agents
 
-If the user wants it, add this to the project's AGENTS.md or CLAUDE.md:
+If the user wants it, add this to the project's AGENTS.md or CLAUDE.md. If the
+app needed options, save them first, or a plain `run` won't work:
 
 ```md
 Run this app with `uvx localghost run --detach` instead of starting its server

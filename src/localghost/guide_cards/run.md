@@ -26,6 +26,9 @@ Put it after `--`, with `{port}` where it takes its port:
 {localghost} run --detach --type vite -- just dev {port}   # Vite's port, 5173
 ```
 
+A plain `run` doesn't remember the command next time; `{localghost} guide save`
+makes it stick.
+
 With `{port}`, a busy port moves to the next free one. Without it, the command
 must already listen on `--port`, and a busy port is an error.
 
@@ -55,4 +58,5 @@ Host services such as a local database are then not on 127.0.0.1, and only the
 ```
 
 Logs keep earlier runs, so read the end. `restart` reuses the options the app was
-started with. For Compose, run `docker compose build` first if the image changed.
+started with, reads `.localghost.toml` again, and also starts a stopped app. For
+Compose, run `docker compose build` first if the image changed.
