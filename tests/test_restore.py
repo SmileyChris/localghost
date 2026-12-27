@@ -736,7 +736,8 @@ def test_removal_is_only_suggested_for_what_was_made_here(
     if where == "here":
         assert "remove with: docker rm --force shop-old-1" in result.output
     else:
-        assert f"shop-old-1 was made from {folder or 'an unknown folder'}. " in result.output
+        origin = folder or "an unknown folder"
+        assert f"shop-old-1 was made from {origin}. " in result.output
         assert "docker rm" not in result.output
 
 
