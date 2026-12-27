@@ -14,12 +14,9 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `run` and `save` use a `name:` in the Compose file as the project name, as
-  `docker compose` does, below `COMPOSE_PROJECT_NAME`. They used the directory
-  name, so `run` and `docker compose up` could start two separate projects. A
-  directory whose containers or volumes are under the directory name keeps it,
-  and `run` says so. Two checkouts that share a `name:` no longer get a project
-  each by default: `run` refuses the second and asks for `--name`.
+- `run` says when a plain `docker compose` command would use a different project,
+  such as with a `name:` in the Compose file. Each has its own volumes, so data
+  could seem to be missing. The project `run` uses hasn't changed.
 - `run` refuses a Compose project called `localghost`, `traefik` or `trust`, as
   `save` does. Those belong to the hub.
 - `status --json` and `sessions list --json` no longer include `bridge_yaml`,

@@ -2765,6 +2765,49 @@ def test_unconfigured_compose_run_offers_save_run_in_one_step() -> None:
         assert "then localghost run --detach" in detached.output
 
 
+@pytest.mark.parametrize(
+    ("args", "dotenv", "expected", "noted"),
+    [
+        # Its containers, volumes and hostname are under the folder name.
+        ([], None, "folder", True),
+        (["--name", "chosen"], None, "chosen", False),
+        ([], "declared", "declared", False),
+    ],
+)
+def test_compose_run_says_when_docker_compose_would_use_another_project(
+    monkeypatch, tmp_path, args, dotenv, expected, noted
+) -> None:
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    root = tmp_path / "folder"
+    root.mkdir()
+    (root / "compose.yaml").write_text("name: declared\nservices: {}\n")
+    if dotenv:
+        (root / ".env").write_text(f"COMPOSE_PROJECT_NAME={dotenv}\n")
+    install_compose(monkeypatch, routed_compose_model(project="declared"))
+
+    result = CliRunner().invoke(cli, ["run", "-C", str(root), "--dry-run", *args])
+
+    assert result.exit_code == 0, result.output
+    assert f"//{expected}.localhost" in result.output
+    assert ("uses declared" in result.stderr) is noted
+    assert ("add -p folder" in result.stderr) is noted
+
+
+@pytest.mark.parametrize("name", ["localghost", "traefik"])
+def test_compose_run_refuses_the_hubs_own_names(monkeypatch, tmp_path, name) -> None:
+    # `up` or `down` on the project `localghost` would act on the hub itself.
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    root = tmp_path / name
+    root.mkdir()
+    (root / "compose.yaml").write_text("services: {}\n")
+    install_compose(monkeypatch, routed_compose_model(project=name))
+
+    result = CliRunner().invoke(cli, ["run", "-C", str(root), "--dry-run"])
+
+    assert result.exit_code != 0
+    assert "reserved" in result.output
+
+
 def test_compose_run_detached_twice_keeps_one_session(monkeypatch, tmp_path) -> None:
     """A second `run --detach` of a live Compose stack must not add a second
     record: `sessions list` would show two, and stopping either takes the

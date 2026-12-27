@@ -26,7 +26,6 @@ from typing import NoReturn
 import click
 
 from . import (
-    compose_project,
     forwarder,
     forwards,
     guide,
@@ -2197,12 +2196,14 @@ def _run(
                 "Compose owns them"
             )
         model = resolve_compose((), cwd=resolved.root)
-        project = resolved.name or _local_project_name(resolved.root, model)
+        project = resolved.name or _local_project_name(resolved.root)
         if project in RESERVED_NAMES:
             raise reserved_name_error(project)
+        _check_compose_routing(resolved.root, project, model, detach)
+        if resolved.name is None:
+            _note_other_compose_name(project, model)
         # Settled once, so everything below acts on the same project.
         resolved = replace(resolved, name=project)
-        _check_compose_routing(resolved.root, project, model, detach)
         if dry_run:
             compose_dry_run(
                 project=project,
@@ -3866,7 +3867,7 @@ def save(
                 + " in the project directory); this output would not be part "
                 "of the project this would start"
             )
-        model = _save_compose_project(
+        _save_compose_project(
             cwd=cwd,
             files=files,
             service_name=service_name,
@@ -3890,12 +3891,7 @@ def save(
                     ],
                 )
         if not dry_run:
-            # Nothing is started here, so a name that cannot be settled is left
-            # for `run` to explain rather than remembered wrongly.
-            with suppress(click.ClickException):
-                registry.record(
-                    _local_project_name(cwd, model), cwd, "compose"
-                )
+            registry.record(_local_project_name(cwd), cwd, "compose")
         if run_after and not dry_run:
             _run_after_save(ctx, working_directory=cwd, selected_type="compose")
         return
@@ -4121,8 +4117,8 @@ def _save_compose_project(
     extend: bool,
     dry_run: bool,
     interactive: bool,
-) -> dict[str, object]:
-    """Persist the Compose setup for a Compose project; return its model."""
+) -> None:
+    """Persist the Compose setup for a Compose project."""
     output = output or cwd / "compose.override.yaml"
     _check_override_shadowing(output)
     output_exists = output.exists()
@@ -4184,7 +4180,6 @@ def _save_compose_project(
             f"Run it with {COMMAND} run, or start the hub and keep using "
             "docker compose up."
         )
-    return model
 
 
 def _persist_resolved_application(
@@ -4386,14 +4381,12 @@ def _is_interactive(no_input: bool) -> bool:
     return not no_input and sys.stdin.isatty()
 
 
-def _local_project_name(
-    root: Path | None = None, model: dict[str, object] | None = None
-) -> str:
-    """The Compose project name, by Compose's own precedence.
+def _local_project_name(root: Path | None = None) -> str:
+    """The project name: COMPOSE_PROJECT_NAME, then .env, then the directory.
 
-    `model` is the project's resolved one, without which a `name:` in the
-    Compose file goes unseen. Following that name can mean leaving behind the
-    project this directory already has: see `compose_project`.
+    A `name:` in the Compose file is deliberately not followed, though Compose
+    does: projects already have containers and volumes under the directory
+    name, and hostnames that go with it. See `_note_other_compose_name`.
     """
     if project_name := os.environ.get("COMPOSE_PROJECT_NAME"):
         return project_name
@@ -4407,13 +4400,23 @@ def _local_project_name(
                 return match.group(1).strip("'\"")
 
     normalized = re.sub(r"[^a-z0-9_-]+", "", root.name.lower())
-    folder = normalized.lstrip("-_")
-    if model is None:
-        return folder
-    project, note = compose_project.settle(root, model, folder)
-    if note:
-        info(note, err=True)
-    return project
+    return normalized.lstrip("-_")
+
+
+def _note_other_compose_name(project: str, model: dict[str, object]) -> None:
+    """Say so when a plain `docker compose` here would act on another project.
+
+    Unsaid, the two start separate containers with separate volumes.
+    """
+    other = model.get("name")
+    if not other or other == project:
+        return
+    info(
+        f"Using Compose project {project}. A plain docker compose command here "
+        f"uses {other}, with its own containers and volumes: add -p {project} to "
+        "reach this one, or set COMPOSE_PROJECT_NAME in .env to choose one for both.",
+        err=True,
+    )
 
 
 def _select_candidate(

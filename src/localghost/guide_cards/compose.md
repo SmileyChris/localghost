@@ -30,12 +30,12 @@ picks a service, even on a tie. If the project already has an override file,
 ## Rules
 
 - NAME is `name` in `.localghost.toml`, then `COMPOSE_PROJECT_NAME`
-  (environment or `.env`), then `name:` in the Compose file, then the folder name.
-  A project whose volumes are under its folder name keeps that; `run` says so.
-  `run --name` overrides it; `save --name` is refused. If the folder name has a `_`, set `COMPOSE_PROJECT_NAME` in `.env`.
-- If `run` can't tell which project holds the data, or another checkout uses the
-  `name:`, it stops and asks for `--name`. The wrong one starts with empty volumes
-  or takes over the other's, so ask the user unless it is clear.
+  (environment or `.env`), then the folder name. `run --name` overrides it once;
+  `save --name` is refused. If the folder name has a `_`, set
+  `COMPOSE_PROJECT_NAME` in `.env`.
+- A `name:` in the Compose file is not followed, though `docker compose` follows it.
+  `run` says when the two differ. If data seems to be missing, it may be under the
+  other name: ask the user before changing `COMPOSE_PROJECT_NAME`.
 - `run` refuses `--port` and `--isolate` here. Don't add a `--` command: it runs on
   the host instead of Compose.
 - The app must listen on 0.0.0.0 inside its container, not 127.0.0.1.

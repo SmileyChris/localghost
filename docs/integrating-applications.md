@@ -26,23 +26,16 @@ hostname you want. For example, set it in `.env`:
 COMPOSE_PROJECT_NAME=my-project
 ```
 
-You can instead use the `COMPOSE_PROJECT_NAME` environment variable, a `name:`
-in the Compose file, or Compose's project-name option.
+You can instead use the `COMPOSE_PROJECT_NAME` environment variable or
+Compose's project-name option.
 
-Localghost before 4.10 ignored `name:` and used the directory name. If this
-directory's containers or volumes are under the directory name, `run` keeps using
-it and says so. To move to the `name:`, stop the project and start it once with
-`localghost run --name NAME`. The new project starts with empty named volumes; the
-old ones stay under the old name.
+`localghost run` doesn't follow a `name:` in the Compose file, but
+`docker compose` does. Left alone, the two start separate projects, each with its
+own containers and volumes, so `run` tells you when the names differ. Either:
 
-`run` stops and asks for `--name` where it can't tell which project to use:
-
-- Both names have volumes that could belong to this directory.
-- Another checkout already uses the project in `name:`. Starting this one would
-  take over its containers and volumes, as `docker compose up` does.
-- The `name:` isn't a valid hostname, such as one with an underscore.
-
-To settle it for good, set `COMPOSE_PROJECT_NAME` in that checkout's `.env`.
+- pass localghost's name to Compose, as in `docker compose -p NAME up`; or
+- set `COMPOSE_PROJECT_NAME` in `.env`, which both follow. Choose the name your
+  data is under, as volumes don't move between projects.
 
 ## Primary service
 
