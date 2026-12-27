@@ -242,15 +242,17 @@ values, tagged devices, and what to trust.
 An application that checks host names has to allow its tailnet one.
 `localghost run` passes every name it has in
 [`LOCALGHOST_HOSTS`](integrating-applications.md#the-names-an-application-has)
-for its settings to read, and warns if a Django project's leave one out.
+for its settings to read. For a Django project it runs with `manage.py` itself, it
+also warns if the settings leave one out.
 
 ### Vite
 
 Vite refuses host names it wasn't told about, with `403` and "This host is not
 allowed". While the hub is shared, `localghost run` allows names under the
 suffix through `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`, which Vite 6.1 and later
-adds to the project's own `server.allowedHosts`. If you have set that variable
-yourself, `run` leaves it as it is. `localghost restart` an application that was
+adds to the project's own `server.allowedHosts`. If you have set that variable in
+your shell, `run` leaves it as it is; it replaces one set only in a Compose
+project's `.env`. `localghost restart` an application that was
 running before you shared the hub or changed its suffix.
 
 Under a [public suffix](#share-it) such as `dev`, where others can own names, only

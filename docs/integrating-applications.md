@@ -227,6 +227,8 @@ On a shared hub, the tailnet name needs allowing too. Take it from
 [`LOCALGHOST_HOSTS`](#the-names-an-application-has):
 
 ```python
+import os
+
 hosts = [host for host in os.environ.get("LOCALGHOST_HOSTS", "").split(",") if host]
 ALLOWED_HOSTS += hosts
 CSRF_TRUSTED_ORIGINS += [f"{s}://{host}" for host in hosts for s in ("http", "https")]

@@ -31,7 +31,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `run` sets `LOCALGHOST_HOSTS` to every name an application is served at, such as
   `shop.localhost,shop.wrk`, for its settings to read. A Compose service gets it
   by listing it in `environment:` with no value.
-- `run` warns when a Django project's settings leave out its tailnet name.
+- The Django settings check in `run` covers the tailnet name too. It is for a
+  detected Django project, not a custom command or a Compose one.
 - Vite 6.1 and later answers at an application's tailnet name, where it said
   "This host is not allowed". A Compose service needs
   `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS:` in its `environment:` once, and
