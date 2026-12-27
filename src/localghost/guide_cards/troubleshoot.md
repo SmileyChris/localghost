@@ -3,7 +3,7 @@
 Start here:
 
 ```sh
-{localghost} status --json
+{localghost} sessions list --running
 {localghost} sessions logs NAME
 {localghost} hub logs --tail 50
 ```
@@ -11,15 +11,16 @@ Start here:
 | Symptom | Cause and fix |
 |---|---|
 | Connection refused | The hub is stopped. `{localghost} hub up` |
-| 404 page not found | No route has that hostname. Compare it with `routes` in the status. For Compose, see `{localghost} guide compose` |
-| 502 | The route exists but the app isn't answering. Read its log. In Compose, check that it listens on 0.0.0.0 and that the port label is right |
-| 503 "is offline" page | Normal for the first seconds after a start. If it stays, the app stopped: read its log, then `{localghost} restart NAME` |
-| 503 "is waiting" page | A forward has nothing listening on its port. Start that server |
+| 404 "nothing is running at ..." | No route has that hostname. Compare it with `{localghost} status`. For Compose, see `{localghost} guide compose` |
+| Any other 404 | It comes from the app |
+| 502 | Normal for the first seconds. If it stays, the route exists but the app isn't answering: read its log. In Compose, check that it listens on 0.0.0.0 and that the port label is right |
+| 503 "is offline" page | Normal for the first seconds after a start. If it stays, read the log. The app exited, or it is listening on another port, which the log may not say. Fix that, then `{localghost} restart NAME --detach` |
+| 503 "is waiting" page | A forward has no server to route to. `session.route` in `{localghost} sessions list --json` says why |
 | 400 or 403 from the app | The framework rejects the hostname; see below |
-| "port ... is already in use" | Pass another `--port`, or `--isolate` on Linux. If it is this project's own server, use `forward` |
-| "already running" | Reuse it, or `{localghost} restart NAME` |
+| "port ... is already in use" | Pass another `--port`, or `--isolate` on Linux. If it is this project's own server, use `forward`, with a new name if the project has been run before |
+| "already running" | Reuse it, or `{localghost} restart NAME --detach` |
 | "already served from" another directory | Another checkout has the name. Use `--name` |
-| "not on port ... where the hub expects it" | The command ignored its port. Use `{port}`, or pass `"$@"` on in the wrapper script |
+| App on the wrong port | It ignored the port it was given. Use `{port}` in the command, or pass `"$@"` on in the wrapper script |
 | "network localghost ... could not be found" | `{localghost} hub up`, then start the app again |
 
 ## Framework hosts
@@ -41,6 +42,6 @@ curl --noproxy '*' -H 'Host: NAME.localhost' http://127.0.0.1/
 ```
 
 If that works and the URL doesn't, the problem is name resolution or an HTTP
-proxy, not localghost.
+proxy, or for https:// the certificate, not the route.
 
 Full docs: https://smileychris.github.io/localghost/troubleshooting/

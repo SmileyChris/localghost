@@ -1,36 +1,44 @@
 # localghost guide
 
-Localghost gives local apps http://NAME.localhost URLs through one shared hub.
-The hub starts on demand.
+Localghost gives local apps http://NAME.localhost URLs through one shared hub,
+and https:// ones if the user has set up trust. The hub starts on demand.
 
 ## Start an app and check it
 
 ```sh
-{localghost} run --detach       # from the app's directory; prints its Public URL
+{localghost} sessions list --running   # is it already up, from this directory?
+{localghost} run --detach              # in the app's directory; prints its Public URL
 curl -sS -o /dev/null -w '%{http_code}\n' http://NAME.localhost
 {localghost} sessions logs NAME
-{localghost} restart NAME
+{localghost} restart NAME --detach
 {localghost} sessions stop NAME
 ```
 
 ## Which command
 
-- Nothing is running yet: `{localghost} run --detach`
-- `run` says Compose routing isn't saved: `{localghost} guide compose`
+- A detected app (Django, Vite, PHP, static...): `{localghost} run --detach`
+- Any other command: `{localghost} run --detach --port 8000 -- ./server {port}`
+- `run` says no Compose service is configured to route: `{localghost} guide compose`
 - The server is already running on a port: `{localghost} forward NAME PORT --detach`
-- Keep the setup for next time: `{localghost} save --no-input`
-- See what is running: `{localghost} status --json`
+- Save options so a plain `run` is enough next time: `{localghost} guide save`
 
 ## Rules
 
-1. Use `--detach`. Without it, `run` holds your shell and the app ends with it.
-2. "Started" is not "ready". The URL returns 503 for the first seconds. Retry for
-   up to 30 seconds, then read the logs.
+1. Use `--detach` with `run`, `restart` and `forward`. Without it they can hold
+   your shell, and the app ends with it. `save --run` always does.
+2. "Started" is not "ready". The URL returns 503 or 502 for the first seconds.
+   Retry for up to 30 seconds, then read the logs.
 3. Use the printed Public URL, not the host port, which can change between runs.
-4. Check `status --json` before starting. If the app is already running, reuse it.
+4. If the app is already running from this directory, reuse it. If its name is
+   running from another one, start yours with a different `--name`.
 5. The hub is shared by every project on this machine. Don't run `hub down` or
    `sessions stop --all`, or stop a session you didn't start, unless asked.
-6. Ask the user before `trust` or `tailscale` commands that change something.
+6. If `run` prints a Tailnet URL, the user shares this hub, so their tailnet
+   devices can open the app too. Tell the user. Ask before running `trust` or
+   `tailscale` commands that change something.
+
+"Starting hub" and "Removing route for ..." are routine messages. They don't
+disturb running apps.
 
 ## Topics
 

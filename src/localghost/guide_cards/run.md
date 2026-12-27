@@ -15,7 +15,7 @@ project files.
 NAME is the project folder's name. A generic folder such as `web` or `frontend`
 inside a repository uses its parent's name. Override it with `--name`. If
 another checkout already serves the name, start this one with a different
-`--name`; don't stop the other.
+`--name`; don't stop the other. A name can't contain `_`.
 
 ## Any other command
 
@@ -30,7 +30,8 @@ With `{port}`, a busy port moves to the next free one. Without it, the command
 must already listen on `--port`, and a busy port is an error.
 
 A `dev` script that wraps another script must pass its arguments on (`"$@"`),
-or the server starts on the wrong port.
+or the server starts on the wrong port. With `--detach` nothing reports that: the
+URL just stays 503.
 
 ## Several servers that need fixed ports
 
@@ -41,13 +42,17 @@ each server keeps its usual port:
 {localghost} run --detach --isolate
 ```
 
-Host services such as a local database are then not on 127.0.0.1.
+Host services such as a local database are then not on 127.0.0.1, and only the
+`--port` port is reachable from outside.
 
 ## Manage it
 
 ```sh
-{localghost} sessions list --running --json
-{localghost} sessions logs NAME         # add -f only if you can interrupt it
-{localghost} restart NAME               # after changing config or dependencies
+{localghost} sessions list --running     # --json for details
+{localghost} sessions logs NAME         # -f never returns by itself
+{localghost} restart NAME --detach      # after changing config or dependencies
 {localghost} sessions stop NAME
 ```
+
+Logs keep earlier runs, so read the end. `restart` reuses the options the app was
+started with. For Compose, run `docker compose build` first if the image changed.

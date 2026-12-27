@@ -52,6 +52,19 @@ def test_cards_only_show_commands_the_cli_has(card: str) -> None:
     assert {line: _problem(line) for line in commands if _problem(line)} == {}
 
 
+@pytest.mark.parametrize("card", CARDS)
+def test_cards_never_show_a_command_that_holds_the_shell(card: str) -> None:
+    commands = _commands(guide.render(card, command="localghost"))
+
+    holding = [
+        line
+        for line in commands
+        if re.search(r"localghost (run|restart|forward)\b", line)
+        and not re.search(r"--(detach|dry-run)\b", line)
+    ]
+    assert holding == []
+
+
 def test_the_drift_check_notices_a_removed_command_or_flag() -> None:
     assert _problem("localghost summon-all blog")
     assert _problem("localghost sessions vanish blog")
@@ -61,7 +74,7 @@ def test_the_drift_check_notices_a_removed_command_or_flag() -> None:
 
 @pytest.mark.parametrize("card", CARDS)
 def test_cards_stay_short(card: str) -> None:
-    limit = 2600 if card == "overview" else 3500
+    limit = 2800 if card == "overview" else 3500
 
     assert len(guide.render(card, command="uvx localghost").encode()) <= limit
 
