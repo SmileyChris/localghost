@@ -712,7 +712,7 @@ def test_sessions_attach_follows_a_forward(
     monkeypatch.setattr(cli, "supervised_run_available", lambda: True)
     monkeypatch.setattr(cli, "follow_forward", follow_forward)
     monkeypatch.setattr(cli, "_proxy_origin", lambda name: f"http://{name}.localhost")
-    monkeypatch.setattr(cli, "_tailnet_origin", lambda name: None)
+    monkeypatch.setattr(cli, "_tailnet_origin", lambda *a: None)
 
     result = CliRunner().invoke(cli.cli, ["sessions", "attach", "api"])
 

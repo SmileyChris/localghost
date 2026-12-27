@@ -651,6 +651,9 @@ func (p *Provider) mirroredRouters(containers []ContainerInfo) map[string]flatRo
 	result := make(map[string]flatRouter)
 	collided := make(map[string]bool)
 	for _, container := range containers {
+		if keptOffTailnet(container.Labels) {
+			continue
+		}
 		for key, rule := range container.Labels {
 			const prefix = "traefik.http.routers."
 			const suffix = ".rule"
@@ -698,6 +701,20 @@ func (p *Provider) mirroredRouters(containers []ContainerInfo) map[string]flatRo
 		fmt.Fprintf(os.Stderr, "localghostCA[%s]: router %s is defined by multiple containers with different settings and cannot be mirrored\n", p.name, name)
 	}
 	return result
+}
+
+// tailnetLabel keeps a container's routes on this machine when it is "false".
+const tailnetLabel = "io.localghost.tailnet"
+
+// keptOffTailnet reads any value but a plain yes as a request for privacy, so
+// a misspelt one never shares what it was meant to keep.
+func keptOffTailnet(labels map[string]string) bool {
+	value, labelled := labels[tailnetLabel]
+	if !labelled {
+		return false
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
+	return value != "true" && value != "1"
 }
 
 func splitLabel(value string) []string {

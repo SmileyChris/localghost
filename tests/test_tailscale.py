@@ -1233,7 +1233,7 @@ def test_dry_run_plan_reports_the_tailnet_origin_on_stderr(
     monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(
-        cli_module, "_tailnet_origin", lambda name, warn=False: "https://x.wrk"
+        cli_module, "_tailnet_origin", lambda *a, warn=False: "https://x.wrk"
     )
     monkeypatch.setattr(cli_module, "_proxy_origin", lambda name: "http://x.localhost")
     plan = SimpleNamespace(
@@ -1245,6 +1245,7 @@ def test_dry_run_plan_reports_the_tailnet_origin_on_stderr(
         project_root=None,
         working_directory=None,
         bridge_yaml="services: {}\n",
+        tailnet=None,
     )
     cli_module._print_run_plan(plan, dry_run=True)
     captured = capsys.readouterr()

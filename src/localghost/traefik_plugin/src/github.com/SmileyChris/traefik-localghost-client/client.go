@@ -15,6 +15,10 @@
 // enabled the gateway also answers who owns that address, and the middleware
 // records the answer in the identity headers Tailscale Serve uses. What a
 // client sent in those headers is always dropped first.
+//
+// Such a device is only given the names under the tailnet suffix. It can put
+// any name in a request's Host header, so without this it could ask for a
+// .localhost route, including one kept off the tailnet, by name.
 package traefik_localghost_client
 
 import (
@@ -84,8 +88,13 @@ func (c *client) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	host, port, err := net.SplitHostPort(req.RemoteAddr)
 	if err == nil {
 		ip := net.ParseIP(host)
+		thisMachine := c.isThisMachine(ip)
+		if !thisMachine && c.isFromTailnet(ip, req.Header.Get("X-Real-Ip")) && isLocalName(req.Host) {
+			http.Error(rw, "This name is only served on the hub's own machine.", http.StatusNotFound)
+			return
+		}
 		switch {
-		case c.isThisMachine(ip):
+		case thisMachine:
 			req.RemoteAddr = net.JoinHostPort("127.0.0.1", port)
 			// Traefik has already recorded the connection's address here. A
 			// value it kept from a trusted sender is that sender's claim;
@@ -118,6 +127,42 @@ func (c *client) tailnetPeer(connection net.IP, realIP string) net.IP {
 	return nil
 }
 
+// isFromTailnet reports whether a request came in over the tailnet. Unlike
+// tailnetPeer it takes any sender's word for that, since believing a false
+// one only turns a request away.
+func (c *client) isFromTailnet(connection net.IP, realIP string) bool {
+	if isTailnet(net.ParseIP(realIP)) && !c.isOnOwnNetwork(net.ParseIP(realIP)) {
+		return true
+	}
+	return isTailnet(connection) && !c.isOnOwnNetwork(connection)
+}
+
+// isOnOwnNetwork reports whether ip is on one of Traefik's own networks,
+// which Docker can be told to number from Tailscale's range.
+func (c *client) isOnOwnNetwork(ip net.IP) bool {
+	for _, network := range c.networks {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLocalName reports whether a Host header names something only this
+// machine has: a .localhost name, or an address or bare name, for which the
+// hub's own pages answer as they would here. It reads the name as Traefik's
+// router does, whatever its case and with or without a final dot.
+func isLocalName(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return true
+	}
+	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost")
+}
+
 func (c *client) isThisMachine(ip net.IP) bool {
 	// IPv6 is left alone: this table only lists IPv4 networks, so an IPv6
 	// container address would otherwise be mistaken for the host.
@@ -131,12 +176,7 @@ func (c *client) isThisMachine(ip net.IP) bool {
 	if tailnet.Contains(ip) {
 		return false
 	}
-	for _, network := range c.networks {
-		if network.Contains(ip) {
-			return false
-		}
-	}
-	return true
+	return !c.isOnOwnNetwork(ip)
 }
 
 // readRoutes returns the default gateway and the directly connected networks

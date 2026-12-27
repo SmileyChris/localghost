@@ -23,6 +23,8 @@ class RunConfig:
     port: int | None = None
     command: tuple[str, ...] = ()
     isolate: bool = False
+    # None leaves it unsaid, so a local file can say either over a shared one.
+    tailnet: bool | None = None
 
 
 def local_config_path(path: Path) -> Path:
@@ -64,7 +66,7 @@ def load_config(path: Path, *, local: bool = True) -> RunConfig:
         raise click.ClickException(
             "[run].framework was removed in 4.0; rename it to [run].type"
         )
-    known = {"type", "name", "root", "port", "command", "isolate"}
+    known = {"type", "name", "root", "port", "command", "isolate", "tailnet"}
     unknown = sorted(set(values) - known)
     if unknown:
         raise click.ClickException(f"unknown [run] setting '{unknown[0]}'")
@@ -97,6 +99,9 @@ def load_config(path: Path, *, local: bool = True) -> RunConfig:
     isolate = values.get("isolate", False)
     if not isinstance(isolate, bool):
         raise click.ClickException("[run].isolate must be true or false")
+    tailnet = values.get("tailnet")
+    if tailnet is not None and not isinstance(tailnet, bool):
+        raise click.ClickException("[run].tailnet must be true or false")
     return RunConfig(
         selected_type,
         name,
@@ -104,6 +109,7 @@ def load_config(path: Path, *, local: bool = True) -> RunConfig:
         port,
         tuple(command),
         isolate,
+        tailnet,
     )
 
 
@@ -133,6 +139,8 @@ def render_run_config(config: RunConfig, existing: str = "") -> str:
         lines += f"command = [{escaped}]\n"
     if config.isolate:
         lines += "isolate = true\n"
+    if config.tailnet is not None:
+        lines += f"tailnet = {str(config.tailnet).lower()}\n"
     return lines
 
 

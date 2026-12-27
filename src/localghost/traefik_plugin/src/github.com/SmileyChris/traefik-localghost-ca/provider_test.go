@@ -573,3 +573,19 @@ func TestModeRejectsUnknownValues(t *testing.T) {
 		t.Fatal("unknown mode was accepted")
 	}
 }
+
+func TestContainersKeptOffTheTailnetAreNotMirrored(t *testing.T) {
+	p := &Provider{domainSuffix: "tail1234"}
+	cases := map[string]bool{"false": false, "False": false, "no": false, "": false, "flase": false, "true": true, " TRUE ": true}
+	for value, mirrored := range cases {
+		routers := p.mirroredRouters([]ContainerInfo{{Labels: map[string]string{
+			"traefik.http.routers.diary.rule":        "Host(`diary.localhost`)",
+			"traefik.http.routers.diary.service":     "diary",
+			"traefik.http.routers.diary.entrypoints": "web",
+			"io.localghost.tailnet":                  value,
+		}}})
+		if _, found := routers["diary"]; found != mirrored {
+			t.Errorf("label %q: mirrored = %v, want %v", value, found, mirrored)
+		}
+	}
+}

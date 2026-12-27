@@ -518,7 +518,7 @@ def host_plan(monkeypatch, tmp_path) -> RunPlan:
         "localghost.cli.django_settings_warnings", lambda *args, **kwargs: []
     )
     monkeypatch.setattr("localghost.cli._print_run_plan", lambda *args, **kwargs: None)
-    monkeypatch.setattr("localghost.cli._tailnet_origin", lambda name: None)
+    monkeypatch.setattr("localghost.cli._tailnet_origin", lambda *a: None)
     return plan
 
 

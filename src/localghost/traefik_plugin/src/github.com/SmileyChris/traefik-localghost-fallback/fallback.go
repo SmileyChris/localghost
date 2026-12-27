@@ -436,7 +436,7 @@ const pageTemplate = `<!doctype html>
   <img class="logo" src="{{.Logo}}" alt="Localghost">
   <h1>local<span class="accent">ghost</span> <span class="quiet">is running</span></h1>
   {{if .Remote}}
-  <p>Every project on this hub answers at its own <code>.{{.Suffix}}</code> hostname.</p>
+  <p>Projects on this hub answer at their own <code>.{{.Suffix}}</code> hostnames.</p>
   {{else}}
   <p>Nothing lives at <code>{{.Host}}</code> itself — every project gets its
      own <code>.localhost</code> hostname.</p>
@@ -671,7 +671,9 @@ func pageEntries(entries []entry, online map[string]bool, v view) []pageEntry {
 	for _, e := range entries {
 		directory := e.Directory
 		if v.Remote() {
-			if !online[e.Hostname] {
+			// By the name a tailnet reader would use: a project kept off the
+			// tailnet runs without one, and is this machine's business too.
+			if !online[v.name(e.Hostname)] {
 				continue
 			}
 			directory = ""

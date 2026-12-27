@@ -79,9 +79,12 @@ jobs:
           uv run --frozen ruff check .
           uv run --frozen pytest tests/test_compose_contract.py tests/test_save_compose.py
 
-      - name: Test local Traefik provider
-        working-directory: src/localghost/traefik_plugin/src/github.com/SmileyChris/traefik-localghost-ca
-        run: go test ./...
+      - name: Test local Traefik plugins
+        working-directory: src/localghost/traefik_plugin/src/github.com/SmileyChris
+        run: |
+          for plugin in ca client fallback; do
+            (cd "traefik-localghost-$plugin" && go test ./...) || exit 1
+          done
 
       - name: Build Python package
         run: uv build --no-sources

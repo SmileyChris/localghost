@@ -33,7 +33,7 @@ def no_docker(monkeypatch) -> list:
     monkeypatch.setattr(cli_module, "find_route_collision", lambda name: None)
     monkeypatch.setattr(forwards, "_docker_publisher", lambda port: None)
     monkeypatch.setattr(cli_module, "_proxy_origin", lambda name: f"http://{name}.localhost")
-    monkeypatch.setattr(cli_module, "_tailnet_origin", lambda name, **kwargs: None)
+    monkeypatch.setattr(cli_module, "_tailnet_origin", lambda *a, **k: None)
     return hub
 
 

@@ -86,6 +86,45 @@ def routing_problem(model: dict[str, Any]) -> str | None:
     return None
 
 
+# On a container, "false" keeps its routes off the tailnet.
+TAILNET_LABEL = "io.localghost.tailnet"
+
+
+def services_on_tailnet(model: dict[str, Any]) -> list[str]:
+    """The routed services that tailnet hosting would share."""
+    return [
+        name
+        for name, labels in _routed_labels(model).items()
+        # Read as the hub's provider does: anything but a plain yes is a no.
+        if labels.get(TAILNET_LABEL, "true").strip().lower() in ("true", "1")
+    ]
+
+
+def hostname_on_tailnet(model: dict[str, Any], hostname: str) -> bool:
+    """Whether the service answering at `hostname` is one of those."""
+    shared = services_on_tailnet(model)
+    owners = [
+        name
+        for name, labels in _routed_labels(model).items()
+        if any(
+            key.endswith(".rule") and f"`{hostname}`" in value
+            for key, value in labels.items()
+        )
+    ]
+    return any(name in shared for name in owners or shared)
+
+
+def _routed_labels(model: dict[str, Any]) -> dict[str, dict[str, str]]:
+    found = {}
+    for name, service in (model.get("services") or {}).items():
+        labels = {
+            key: str(value) for key, value in (service.get("labels") or {}).items()
+        }
+        if labels.get("traefik.enable") == "true":
+            found[name] = labels
+    return found
+
+
 def declared_ports(service: dict[str, Any]) -> list[int]:
     """Find container ports declared by Compose or existing Traefik labels."""
     ports: set[int] = set()

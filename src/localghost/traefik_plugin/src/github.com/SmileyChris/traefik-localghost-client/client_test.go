@@ -35,7 +35,7 @@ func serve(t *testing.T, routesPath, remote, realIP string) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("GET", "http://demo.localhost/", nil)
+	req := httptest.NewRequest("GET", "http://demo.tail1234/", nil)
 	req.RemoteAddr = remote
 	if realIP != "" {
 		req.Header.Set("X-Real-Ip", realIP)
@@ -114,5 +114,75 @@ func TestReadRoutesFindsTheHostAndTheLocalNetwork(t *testing.T) {
 	}
 	if len(networks) != 1 || networks[0].String() != "172.19.0.0/16" {
 		t.Fatalf("networks = %v, want [172.19.0.0/16]", networks)
+	}
+}
+
+// answered reports the status a request gets, or 200 when it is passed on.
+func answered(t *testing.T, routesPath, remote, realIP, host string) int {
+	t.Helper()
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusOK) })
+	handler, err := New(context.Background(), next, &Config{RoutesPath: routesPath}, "localghost-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host, req.RemoteAddr = host, remote
+	if realIP != "" {
+		req.Header.Set("X-Real-Ip", realIP)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestATailnetDeviceIsOnlyGivenTailnetNames(t *testing.T) {
+	path := writeRoutes(t, routes)
+	senders := []struct{ name, remote, realIP string }{
+		{"over HTTPS", "100.101.102.103:5000", "100.101.102.103"},
+		{"over HTTPS on IPv6", "[fd7a:115c:a1e0::1]:5000", ""},
+		{"over plain HTTP", "172.19.0.3:5000", "100.101.102.103"},
+	}
+	hosts := map[string]int{
+		"shop.tail1234":          200,
+		"traefik.tail1234:443":   200,
+		"shop.localhost":         404,
+		"SHOP.LocalHost.:80":     404,
+		"api.shop.localhost:443": 404,
+		"traefik.localhost":      404,
+		"localhost":              404,
+		"127.0.0.1":              404,
+		"100.77.0.1:80":          404,
+		"[fd7a:115c:a1e0::9]":    404,
+		"localghost-hub":         404,
+		"":                       404,
+	}
+	for _, sender := range senders {
+		for host, want := range hosts {
+			if got := answered(t, path, sender.remote, sender.realIP, host); got != want {
+				t.Errorf("%s, %q: status = %d, want %d", sender.name, host, got, want)
+			}
+		}
+	}
+	// Nobody else is turned away: not this machine, whatever it claims, nor
+	// another container.
+	for _, sender := range [][2]string{
+		{"172.19.0.1:5000", "172.19.0.1"}, {"172.19.0.1:5000", "100.101.102.103"},
+		{"127.0.0.1:5000", ""}, {"172.19.0.3:5000", "172.19.0.3"},
+	} {
+		if got := answered(t, path, sender[0], sender[1], "shop.localhost"); got != 200 {
+			t.Errorf("%v: status = %d, want 200", sender, got)
+		}
+	}
+}
+
+func TestADockerNetworkInTailscalesRangeIsNotTheTailnet(t *testing.T) {
+	path := writeRoutes(t, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
+		"eth0\t00000000\t01004064\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"+
+		"eth0\t00004064\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n")
+	if got := answered(t, path, "100.64.0.3:5000", "100.64.0.3", "shop.localhost"); got != 200 {
+		t.Errorf("a container: status = %d, want 200", got)
+	}
+	if got := answered(t, path, "100.64.0.3:5000", "100.101.102.103", "shop.localhost"); got != 404 {
+		t.Errorf("a device through the gateway: status = %d, want 404", got)
 	}
 }

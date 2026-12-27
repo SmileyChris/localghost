@@ -44,7 +44,13 @@ from .attach import (
     run_supervised,
     supervised_run_available,
 )
-from .compose import resolve_compose, routing_problem
+from .compose import (
+    TAILNET_LABEL,
+    hostname_on_tailnet,
+    resolve_compose,
+    routing_problem,
+    services_on_tailnet,
+)
 from .config import (
     CONFIG_NAME,
     RunConfig,
@@ -96,6 +102,7 @@ from .roots import discover_config, resolve_root
 from .routes import Route, active_routes, proxy_is_running
 from .runner import (
     GENERIC_NAMES,
+    KEPT_OFF_TAILNET,
     RUN_TYPES,
     RunPlan,
     _compose_file,
@@ -212,6 +219,8 @@ class ResolvedApplication:
     command: tuple[str, ...]
     plan: RunPlan | None
     explicit_run_settings: bool
+    # As configured; a host plan carries its own copy.
+    tailnet: bool | None = None
 
 
 @click.group(
@@ -1246,7 +1255,7 @@ def sessions_attach(target: str) -> None:
                 session,
                 bar=True,
                 public_origin=_proxy_origin(session.name),
-                secondary_origin=_tailnet_origin(session.name),
+                secondary_origin=_session_tailnet_origin(session),
             ),
         )
         return
@@ -2488,6 +2497,9 @@ def _run(
         project = resolved.name or _local_project_name(resolved.root)
         _refuse_hub_project(project)
         _check_compose_routing(resolved.root, project, model, detach)
+        if resolved.tailnet is False:
+            _check_kept_off_tailnet(model)
+        shared = hostname_on_tailnet(model, f"{project}.localhost")
         _note_other_compose_name(project, model)
         # Settled once, so everything below acts on the same project.
         resolved = replace(resolved, name=project)
@@ -2495,7 +2507,7 @@ def _run(
             compose_dry_run(
                 project=project,
                 url=_proxy_origin(project),
-                tailnet_url=_tailnet_origin(project, warn=True),
+                tailnet_url=_tailnet_origin(project, shared, warn=True),
             )
             return
         # Same guard as the host branch below: a second run of a stack that
@@ -2519,6 +2531,7 @@ def _run(
             resolved.name,
             detach,
             status_bar=not no_status_bar,
+            shared=shared,
         )
         return
     plan = resolved.plan
@@ -2560,7 +2573,7 @@ def _run(
                 cwd=resolved.cwd,
                 log=_session_log_path(plan.name),
                 public_origin=_proxy_origin(plan.name),
-                secondary_origin=_tailnet_origin(plan.name),
+                secondary_origin=_tailnet_origin(plan.name, plan.tailnet),
                 status_bar=not no_status_bar,
             ),
         )
@@ -2585,7 +2598,7 @@ def _run(
             lambda: _run_proxy("up", https_enabled=_https_configured()),
             cwd=plan.working_directory or resolved.cwd,
             public_origin=_proxy_origin(plan.name),
-            secondary_origin=_tailnet_origin(plan.name),
+            secondary_origin=_tailnet_origin(plan.name, plan.tailnet),
             status_bar=not no_status_bar,
         )
     finally:
@@ -2833,7 +2846,7 @@ def _follow_forward(session: Session, *, bar: bool) -> None:
             session,
             bar=bar,
             public_origin=_proxy_origin(session.name),
-            secondary_origin=_tailnet_origin(session.name),
+            secondary_origin=_session_tailnet_origin(session),
         ),
     )
 
@@ -2904,7 +2917,7 @@ def _attach_session(session: Session) -> None:
         attach(
             session,
             public_origin=_proxy_origin(session.name),
-            secondary_origin=_tailnet_origin(session.name),
+            secondary_origin=_session_tailnet_origin(session),
         ),
     )
 
@@ -2998,6 +3011,7 @@ def _resolve_application(
             command=command,
             plan=None,
             explicit_run_settings=explicit_run_settings,
+            tailnet=settings.tailnet,
         )
     plan = build_plan(
         pinned or cwd,
@@ -3010,6 +3024,7 @@ def _resolve_application(
         isolate=isolate or settings.isolate,
         starting=starting,
         freed_port=freed_port,
+        tailnet=settings.tailnet,
     )
     return ResolvedApplication(
         cwd=cwd,
@@ -3022,6 +3037,7 @@ def _resolve_application(
         command=command,
         plan=plan,
         explicit_run_settings=explicit_run_settings,
+        tailnet=settings.tailnet,
     )
 
 
@@ -3116,8 +3132,30 @@ def _check_compose_routing(
     )
 
 
+def _check_kept_off_tailnet(model: dict[str, object]) -> None:
+    """Refuse a project meant to be kept off the tailnet that would not be.
+
+    Its containers are Compose's to start, so only their own labels can tell
+    the hub; the setting alone would promise what nothing carries out.
+    """
+    shared = services_on_tailnet(model)
+    if shared:
+        services = " and ".join(f"'{name}'" for name in shared)
+        raise click.ClickException(
+            "[run].tailnet is false, but nothing keeps "
+            f"{services} off the tailnet; add the label {TAILNET_LABEL}=false to "
+            f"{'it' if len(shared) == 1 else 'each'}, or run: "
+            f"{COMMAND} save --extend"
+        )
+
+
 def _run_compose(
-    cwd: Path, project: str, detach: bool, *, status_bar: bool = True
+    cwd: Path,
+    project: str,
+    detach: bool,
+    *,
+    status_bar: bool = True,
+    shared: bool = True,
 ) -> None:
     title()
     public_origin = _proxy_origin(project)
@@ -3143,7 +3181,7 @@ def _run_compose(
     )
     with statusbar.pinned(
         public_origin,
-        secondary_url=_tailnet_origin(project),
+        secondary_url=_tailnet_origin(project, shared),
         # A detached `up` returns immediately, so there is no foreground
         # lifetime for a bar to span.
         enabled=status_bar and not detach,
@@ -3158,7 +3196,8 @@ def _run_compose(
         # route to it.
         _run_proxy("up", https_enabled=_https_configured())
         info(f"Public URL: {public_origin}")
-        _report_tailnet_origin(project)
+        if shared:
+            _report_tailnet_origin(project)
         if detachable:
             info("Press Ctrl+Z to detach and leave it running.")
         bar.status("starting")
@@ -3280,7 +3319,7 @@ def _print_run_plan(plan: RunPlan, dry_run: bool, detach: bool = False) -> None:
         dry_run=dry_run,
         project_root=plan.project_root,
         working_directory=plan.working_directory,
-        tailnet_url=_tailnet_origin(plan.name, warn=True),
+        tailnet_url=_tailnet_origin(plan.name, plan.tailnet, warn=True),
     )
     if dry_run:
         # stdout carries only the bridge YAML.
@@ -3377,11 +3416,22 @@ def _report_tailnet_origin(hostname: str, *, err: bool = False) -> None:
         info(f"Tailnet URL: {_tailnet_url(state, hostname)}", err=err)
 
 
-def _tailnet_origin(hostname: str, *, warn: bool = False) -> str | None:
+def _session_tailnet_origin(session: Session) -> str | None:
+    return _tailnet_origin(
+        session.name, KEPT_OFF_TAILNET not in session.bridge_yaml
+    )
+
+
+def _tailnet_origin(
+    hostname: str, shared: bool | None = None, *, warn: bool = False
+) -> str | None:
     """The mirrored tailnet URL, or None when hosting is off or unreadable.
 
-    A run plan warns about unreadable state; the status bar stays quiet.
+    `shared` is False for an application kept off the tailnet. A run plan
+    warns about unreadable state; the status bar stays quiet.
     """
+    if shared is False:
+        return None
     try:
         state = load_tailscale_state()
     except TailscaleError as exc:
@@ -4411,15 +4461,23 @@ def _pin_compose_type(
     `-f/--file` or `--output`: an explicit file stack is inspected from the
     invocation directory, which is not necessarily a project root.
     """
-    # The name decides which project's containers and volumes these are. The rest
-    # of an existing file is for a host run, and a `root` would send the next run
-    # past the project just saved.
+    # The name decides which project's containers and volumes these are, and
+    # `tailnet` who may see them. The rest of an existing file is for a host run,
+    # and a `root` would send the next run past the project just saved.
     existing = load_config(root / CONFIG_NAME, local=False)
-    config = RunConfig(type="compose", name=existing.name)
+    config = RunConfig(
+        type="compose", name=existing.name, tailnet=existing.tailnet
+    )
     if dry_run:
         _preview(root / CONFIG_NAME, render_run_config(config))
         return
     _save_run_config(root, config, extend=extend, interactive=interactive)
+
+
+def _saved_tailnet(directory: Path) -> bool:
+    """Whether the project's configuration lets it onto the tailnet."""
+    config_file = discover_config(directory)
+    return config_file is None or load_config(config_file).tailnet is not False
 
 
 def _save_compose_project(
@@ -4451,6 +4509,7 @@ def _save_compose_project(
     candidate = _select_candidate(candidates, service_name, interactive)
     selected_port = _select_port(candidate, port, interactive)
     validate_proxy_configuration(model, project_name, candidate, selected_port)
+    tailnet = _saved_tailnet(cwd)
 
     if output_exists:
         should_extend = extend or dry_run
@@ -4466,7 +4525,7 @@ def _save_compose_project(
             )
         document = load_override(output)
         changed = extend_override(
-            document, model, project_name, candidate, selected_port
+            document, model, project_name, candidate, selected_port, tailnet=tailnet
         )
         if dry_run:
             _preview(output, render_override(document))
@@ -4480,7 +4539,9 @@ def _save_compose_project(
         else:
             info(f"{output} already contains the requested bridge configuration.")
     else:
-        document = create_override(project_name, candidate, selected_port)
+        document = create_override(
+            project_name, candidate, selected_port, tailnet=tailnet
+        )
         if dry_run:
             _preview(output, render_override(document))
         else:
@@ -4620,7 +4681,9 @@ def _save_dockerfile_project(
     output = output or project_root / "compose.yaml"
     if output.exists() and not dry_run:
         raise click.ClickException(f"refusing to overwrite existing '{output}'")
-    document = create_dockerfile_compose(service_name, port)
+    document = create_dockerfile_compose(
+        service_name, port, tailnet=_saved_tailnet(project_root)
+    )
     if dry_run:
         _preview(output, render_override(document))
         return
@@ -4644,6 +4707,7 @@ def _run_config_from_plan(
         port=plan.wanted_port or plan.app_port or plan.port,
         command=(source_command or plan.command) if plan.type == "custom" else (),
         isolate=plan.isolate,
+        tailnet=plan.tailnet,
     )
 
 

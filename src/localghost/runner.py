@@ -23,6 +23,7 @@ import click
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from . import forwarder, ports, registry, statusbar
+from .compose import TAILNET_LABEL
 from .feedback import COMMAND, info, interrupt_break, warning
 from .generator import (
     DNS_SAFE_PROJECT,
@@ -39,6 +40,9 @@ from .misplaced import (
     relay_target,
     shown_address,
 )
+
+# On a bridge whose application is not to be shared.
+KEPT_OFF_TAILNET = f"{TAILNET_LABEL}=false"
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,8 @@ class RunPlan:
     # A custom command's port before any walk past a busy one; what `save`
     # keeps, so the configured port is not rewritten by one busy run.
     wanted_port: int | None = None
+    # As configured; False keeps the application's route off the tailnet.
+    tailnet: bool | None = None
 
     @property
     def launch(self) -> tuple[str, ...]:
@@ -248,6 +254,7 @@ def build_plan(
     isolate: bool = False,
     starting: bool = True,
     freed_port: int | None = None,
+    tailnet: bool | None = None,
 ) -> RunPlan:
     """Plan a host run; `starting=False` only plans what `save` will write.
 
@@ -356,7 +363,9 @@ def build_plan(
         selected_port,
         project,
         render_override(
-            create_run_bridge_compose(public_name, selected_port, project_root)
+            create_run_bridge_compose(
+                public_name, selected_port, project_root, tailnet=tailnet is not False
+            )
         ),
         project_root,
         working_directory,
@@ -365,6 +374,7 @@ def build_plan(
         # Only a custom command can walk from a saved port; a built-in type
         # holds a saved port strictly, so it has to save the one it got.
         wanted_port if selected_type == "custom" else None,
+        tailnet,
     )
 
 
@@ -777,7 +787,11 @@ def _bridge_healthcheck(host_port: int) -> CommentedMap:
 
 
 def create_run_bridge_compose(
-    name: str, host_port: int, source_path: Path | None = None
+    name: str,
+    host_port: int,
+    source_path: Path | None = None,
+    *,
+    tailnet: bool = True,
 ) -> CommentedMap:
     """Return the fileless, foreground-owned bridge Compose model."""
     router = f"{name}-app"
@@ -819,6 +833,8 @@ def create_run_bridge_compose(
         "io.localghost.kind=host-run-bridge",
         f"io.localghost.tls-domains={name}.localhost",
     ]
+    if not tailnet:
+        labels.append(KEPT_OFF_TAILNET)
     if source_path is not None:
         labels.append(f"io.localghost.source-path={source_path}")
     service["labels"] = CommentedSeq(labels)

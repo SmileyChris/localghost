@@ -319,6 +319,7 @@ func TestTailnetIndexLinksUnderItsSuffixAndPinsTheRoot(t *testing.T) {
 	dir := t.TempDir()
 	writeEntry(t, dir, "blog", "blog.localhost")
 	writeEntry(t, dir, "shop", "shop.localhost")
+	writeEntry(t, dir, "diary", "diary.localhost")
 	der := []byte("not really DER, but the digest only needs bytes")
 	root := filepath.Join(t.TempDir(), "rootCA.pem")
 	if err := os.WriteFile(root, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
@@ -326,7 +327,7 @@ func TestTailnetIndexLinksUnderItsSuffixAndPinsTheRoot(t *testing.T) {
 	}
 	config := CreateConfig()
 	config.RegistryPath = dir
-	config.RoutersURL = routersServing(t, "blog.localhost")
+	config.RoutersURL = routersServing(t, "blog.localhost", "blog.tail1234", "diary.localhost")
 	config.TailnetSuffix = "tail1234"
 	config.TailnetRoot = root
 	h, err := New(context.Background(), nil, config, "localghost-fallback")
@@ -357,8 +358,9 @@ func TestTailnetIndexLinksUnderItsSuffixAndPinsTheRoot(t *testing.T) {
 			t.Fatalf("tailnet index missing %q:\n%s", want, body)
 		}
 	}
-	// shop is remembered but not running: this machine's business only.
-	for _, unwanted := range []string{"blog.localhost", "/home/dev/blog", "shop"} {
+	// shop is remembered but not running, and diary runs without a tailnet
+	// route: both are this machine's business only.
+	for _, unwanted := range []string{"blog.localhost", "/home/dev/blog", "shop", "diary"} {
 		if strings.Contains(body, unwanted) {
 			t.Fatalf("tailnet index leaks %q", unwanted)
 		}
@@ -386,7 +388,7 @@ func TestTailnetReaderGetsNoGhostPageForAStoppedProject(t *testing.T) {
 	dir := t.TempDir()
 	writeEntry(t, dir, "blog", "blog.localhost")
 	writeEntry(t, dir, "shop", "shop.localhost")
-	h := handlerWithRouters(t, dir, routersServing(t, "blog.localhost"))
+	h := handlerWithRouters(t, dir, routersServing(t, "blog.localhost", "blog.tail1234"))
 
 	rec := get(h, "shop.tail1234", "text/html")
 	if rec.Code != http.StatusNotFound {
