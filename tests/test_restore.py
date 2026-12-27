@@ -686,8 +686,52 @@ def test_a_shared_container_of_a_removed_service_is_pointed_out(
         result = CliRunner().invoke(cli, command)
 
         assert result.exit_code == 1
-        assert "remove it with: docker rm --force shop-old-1" in result.output
+        assert "remove with: docker rm --force shop-old-1" in result.output
     assert partial["ups"] == []
+
+
+def test_what_docker_is_restarting_counts_as_up(monkeypatch) -> None:
+    rows = "a\trestarting\tweb\tFalse\t\"\"\nb\texited\tweb\tTrue\t\"\"\n"
+    monkeypatch.setattr(
+        store.subprocess, "run", lambda command, **o: CompletedProcess(command, 0, rows)
+    )
+
+    assert store.shared_containers("shop") == [
+        store.Shared("a", "web", True),
+        store.Shared("b", "web", False, one_off=True),
+    ]
+
+
+@pytest.mark.parametrize("up", [True, False])
+def test_a_one_off_is_in_the_way_only_while_it_runs(partial, monkeypatch, up) -> None:
+    partial["model"]["services"]["api"] = {"labels": {}}
+    monkeypatch.setattr(
+        store,
+        "shared_containers",
+        lambda _: [store.Shared("shop-api-run-1", "api", up, one_off=True)],
+    )
+
+    result = _restart_shop()
+
+    assert (result.exit_code == 1) is up, result.output
+    assert ("docker rm --force shop-api-run-1" in result.output) is up
+
+
+def test_another_checkouts_containers_are_never_offered_for_removal(
+    partial, tmp_path, monkeypatch
+) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "compose.yaml").write_text("services: {}\n")
+    (other / ".localghost.toml").write_text('[run]\nname = "shop"\ntailnet = false\n')
+    monkeypatch.setattr(store, "shared_containers", lambda _: _shared(("old", True)))
+    monkeypatch.setattr(cli_module, "_check_kept_off_tailnet", lambda model: None)
+
+    result = CliRunner().invoke(cli, ["run", "-C", str(other)])
+
+    assert result.exit_code == 1
+    assert "already served from" in result.output
+    assert "docker rm" not in result.output
 
 
 def test_a_hub_that_fails_leaves_no_foreground_session(partial, monkeypatch) -> None:
@@ -724,7 +768,15 @@ def test_a_project_is_not_completed_if_docker_cannot_say_what_is_shared(
 
 @pytest.mark.parametrize(
     ("label", "shared"),
-    [("", True), ("true", True), ("1", True), ("false", False), ("no", False)],
+    [
+        ('""', True),
+        ('"true"', True),
+        ('"1"', True),
+        (r'"\ttrue"', True),
+        ('"false"', False),
+        (r'"\tfalse"', False),
+        (r'"\x00true"', False),
+    ],
 )
 def test_a_running_service_is_shared_unless_its_label_says_not(
     monkeypatch, label, shared
@@ -733,7 +785,7 @@ def test_a_running_service_is_shared_unless_its_label_says_not(
         store.subprocess,
         "run",
         lambda command, **o: CompletedProcess(
-            command, 0, f"shop-web-1\trunning\tweb\t{label}\n", ""
+            command, 0, f"shop-web-1\trunning\tweb\tFalse\t{label}\n", ""
         ),
     )
 

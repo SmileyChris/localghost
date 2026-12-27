@@ -266,10 +266,13 @@ def test_run_says_when_the_running_copy_is_still_shared(diary) -> None:
 @pytest.mark.parametrize(
     ("labels", "expected"),
     [
-        ("a-1\trunning\ta\t\n", True),
-        ("a-1\trunning\ta\tfalse\n", False),
-        ("a-1\texited\ta\t\n", False),
-        ("a-1\trunning\ta\tfalse\nb-1\trunning\tb\t\n", True),
+        ('a-1\trunning\ta\tFalse\t""\n', True),
+        ('a-1\trunning\ta\tFalse\t"false"\n', False),
+        ('a-1\texited\ta\tFalse\t""\n', False),
+        (
+            'a-1\trunning\ta\tFalse\t"false"\nb-1\trunning\tb\tFalse\t""\n',
+            True,
+        ),
     ],
 )
 def test_a_running_projects_own_labels_decide(monkeypatch, labels, expected) -> None:

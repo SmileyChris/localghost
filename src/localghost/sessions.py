@@ -359,7 +359,7 @@ def on_tailnet(session: Session) -> bool:
     """Whether a running session's own labels let the tailnet reach it."""
     if session.mode != "compose":
         return f"{TAILNET_LABEL}=false" not in session.bridge_yaml
-    return any(item.running for item in shared_containers(str(session.project)))
+    return any(item.up for item in shared_containers(str(session.project)))
 
 
 @dataclass(frozen=True)
@@ -368,7 +368,10 @@ class Shared:
 
     name: str
     service: str
-    running: bool
+    # Or about to be again: Docker may be restarting it.
+    up: bool
+    # Made by `docker compose run`, which `up` neither starts nor replaces.
+    one_off: bool = False
 
 
 def shared_containers(project: str) -> list[Shared]:
@@ -383,7 +386,9 @@ def shared_containers(project: str) -> list[Shared]:
             "--filter", "label=traefik.enable=true",
             "--format",
             '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.service"}}'
-            f'\t{{{{.Label "{TAILNET_LABEL}"}}}}',
+            '\t{{.Label "com.docker.compose.oneoff"}}'
+            # Quoted, as this one may hold anything.
+            f'\t{{{{printf "%q" (.Label "{TAILNET_LABEL}")}}}}',
         ],
         check=False,
         capture_output=True,
@@ -396,11 +401,22 @@ def shared_containers(project: str) -> list[Shared]:
         )
     rows = [line.split("\t") for line in result.stdout.splitlines()]
     return [
-        Shared(name, service, state == "running")
-        for name, state, service, label in rows
+        Shared(name, service, state not in _DOWN, one_off == "True")
+        for name, state, service, one_off, label in rows
         # Read as the hub's provider does; without the label it is shared.
-        if label.strip().lower() in ("", "true", "1")
+        if _unquoted(label).strip().lower() in ("", "true", "1")
     ]
+
+
+_DOWN = frozenset({"created", "exited", "dead"})
+
+
+def _unquoted(text: str) -> str:
+    try:
+        return str(json.loads(text))
+    except ValueError:
+        # Escaped in some way only Go knows, so no plain word either.
+        return text
 
 
 def state(session: Session) -> str | None:

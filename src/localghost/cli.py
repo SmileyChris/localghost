@@ -2602,14 +2602,16 @@ def _run(
         partial = _partly_running(project, resolved.root, routed)
         if partial is None and resolved.tailnet is False:
             _warn_if_still_shared(project, resolved.root)
-        if partial is not None or resolved.tailnet is False:
-            _check_none_left_shared(project, model, partial=partial is not None)
         if partial is not None:
+            _check_none_left_shared(project, model, partial=True)
             info(f"{project} is only partly running; starting the rest of it.")
         elif _already_serving(
             project, resolved.root, refuse=resolved.explicit_run_settings
         ):
             return
+        elif resolved.tailnet is False:
+            # Not before: another checkout may be running under this name.
+            _check_none_left_shared(project, model, partial=False)
         with _claimed(project, partial=partial) if detach else nullcontext():
             reap_sessions(project)
             clean_sessions(project)
@@ -3312,21 +3314,31 @@ def _check_none_left_shared(
 
     A container keeps the labels it was made with. `up` replaces one that has
     changed, except when completing a `partial` project, which leaves every one
-    as it is; and it never touches one whose service has left the Compose file.
+    as it is; and it never touches one whose service has left the Compose file,
+    or that `docker compose run` made.
     """
     services = model.get("services") or {}
     wanted = services_on_tailnet(model)
     left = session_records.shared_containers(project)
-    removed = [
-        item.name for item in left if item.running and item.service not in services
-    ]
-    if removed:
-        raise click.ClickException(
-            f"{' and '.join(removed)} still shares a service with your tailnet that "
-            f"is no longer in the Compose file; remove it with: docker rm --force "
-            f"{' '.join(removed)}"
+    strays = [
+        item.name
+        for item in left
+        if item.up
+        and (
+            item.service not in services
+            or item.one_off
+            and item.service not in wanted
         )
-    kept = {item.service for item in left if item.service in services} - set(wanted)
+    ]
+    if strays:
+        raise click.ClickException(
+            f"{' and '.join(strays)} would stay shared with your tailnet, as starting "
+            f"{project} replaces only the containers of its Compose file; remove with: "
+            f"docker rm --force {' '.join(strays)}"
+        )
+    kept = {
+        item.service for item in left if item.service in services and not item.one_off
+    } - set(wanted)
     if partial and kept:
         raise click.ClickException(
             f"{' and '.join(sorted(kept))} would still be shared with your tailnet, "
