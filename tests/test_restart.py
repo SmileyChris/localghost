@@ -8,7 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from localghost import cli as cli_module
-from localghost import registry
+from localghost import ports, registry
 from localghost.cli import cli
 from localghost.sessions import create
 
@@ -427,3 +427,62 @@ def test_restart_refuses_project_options_for_a_forward(forwarded, args) -> None:
     assert result.exit_code == 2
     assert "forward" in result.output
     assert forwarded == []
+
+
+def test_restart_dry_run_plans_a_running_project_as_if_it_had_stopped(
+    project, stopped, monkeypatch
+) -> None:
+    """Its own port is about to be free, and it is not "already running"."""
+    config = project / ".localghost.toml"
+    config.write_text('[run]\nport = 4567\ncommand = ["serve", "new"]\n')
+    registry.record("blog", project, "custom", detached=True)
+    _session(project, cwd=project, port=4567, pid=os.getpid())
+    monkeypatch.setattr(ports, "port_available", lambda port: port != 4567)
+
+    result = CliRunner().invoke(cli, ["restart", "blog", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert stopped == []
+    assert "Would stop blog, then:" in result.output
+    assert "serve new" in result.output
+    assert "already" not in result.output
+    assert "in use" not in result.output
+
+
+def test_restart_dry_run_under_a_new_name_still_checks_that_name(
+    project, stopped, monkeypatch
+) -> None:
+    registry.record(
+        "blog", project, "custom", flags=registry.RunFlags(port=1, command=("x",))
+    )
+    _session(project, cwd=project, port=1, pid=os.getpid())
+    _session(project, name="shop", cwd=project.parent, port=2, pid=os.getpid())
+    monkeypatch.setattr(ports, "port_available", lambda port: True)
+
+    result = CliRunner().invoke(
+        cli, ["restart", "blog", "--name", "shop", "--dry-run"]
+    )
+
+    assert result.exit_code == 1
+    assert "shop.localhost is already served from" in result.output
+
+
+def test_restart_dry_run_plans_a_running_compose_project(
+    project, stopped, monkeypatch
+) -> None:
+    registry.record("blog", project, "compose", detached=True)
+    _session(project, mode="compose", cwd=project, port=None, pid=None)
+    running = cli_module.sessions()[0]
+    monkeypatch.setattr(cli_module, "live_session", lambda name: running)
+    monkeypatch.setattr(
+        cli_module, "discover_type", lambda cwd, kind: ("compose", project)
+    )
+    monkeypatch.setattr(cli_module, "resolve_compose", lambda *args, **kwargs: {})
+    monkeypatch.setattr(cli_module, "_check_compose_routing", lambda *args: None)
+
+    result = CliRunner().invoke(cli, ["restart", "blog", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert stopped == []
+    assert "Would stop blog, then:" in result.output
+    assert "already running" not in result.output

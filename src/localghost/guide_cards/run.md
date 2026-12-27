@@ -62,8 +62,8 @@ Host services such as a local database are then not on 127.0.0.1, and only the
 - Host logs keep earlier runs, so read the end. `sessions stop` ends access to
   them, so read them first.
 - `sessions stop` keeps the project, so `restart` can start it again;
-  `sessions forget` drops it. `restart` reads `.localghost.toml` again, but the
-  name and options the app was started with win. To change those, stop it and
-  use `run`.
+  `sessions forget` drops it. `restart` reads `.localghost.toml` again,
+  including `command`. The name, and any options or command given to `run` itself,
+  are remembered and win. To change those, stop it and use `run`.
 - If `restart` says the app runs in someone's terminal, ask before stopping it.
 - For Compose, see `{localghost} guide compose` first.

@@ -247,10 +247,12 @@ def build_plan(
     pinned_from_flag: bool = True,
     isolate: bool = False,
     starting: bool = True,
+    freed_port: int | None = None,
 ) -> RunPlan:
     """Plan a host run; `starting=False` only plans what `save` will write.
 
     A port that was asked for is then kept even if it is busy right now.
+    `freed_port` is one that will have been let go by the time this starts.
     """
     cwd = cwd.resolve()
     isolated = isolate and ports.isolation_available()
@@ -281,7 +283,11 @@ def build_plan(
             port
             if isolated or not starting
             else ports.select_port(
-                port, strict=not flexible, name=public_name, root=project_root
+                port,
+                strict=not flexible,
+                name=public_name,
+                root=project_root,
+                freed=freed_port,
             )
         )
         if app_port != port:
@@ -328,6 +334,7 @@ def build_plan(
                 strict=port is not None,
                 name=public_name,
                 root=project_root,
+                freed=freed_port,
             )
         )
         if app_port != wanted_port:

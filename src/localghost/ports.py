@@ -63,13 +63,15 @@ def select_port(
     *,
     name: str | None = None,
     root: Path | None = None,
+    freed: int | None = None,
 ) -> int:
-    if port_available(port):
+    """`port`, or the next free one; `freed` counts as free already."""
+    if port == freed or port_available(port):
         return port
     if strict:
         raise PortInUse(in_use_message(port, name=name, root=root))
     for candidate in range(port + 1, min(port + WALK, 65536)):
-        if port_available(candidate):
+        if candidate == freed or port_available(candidate):
             return candidate
     raise click.ClickException(
         f"no free host port found from {port} through "

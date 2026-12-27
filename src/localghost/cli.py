@@ -603,8 +603,13 @@ def _restart_entry(
     if entry.type == "compose":
         # Before stopping anything that could not then be started again.
         _refuse_hub_project(str(overrides["name"] or entry.name))
-    running = None if overrides["dry_run"] else live_session(entry.name)
-    if running is not None:
+    running = live_session(entry.name)
+    if running is not None and overrides["dry_run"]:
+        # Planned as if it had stopped, which a real restart does first.
+        where = "" if running.detached else f", running {_terminal_of(running)}"
+        info(f"Would stop {entry.name}{where}, then:")
+        overrides["replacing"] = running
+    elif running is not None:
         if not running.detached:
             where = _terminal_of(running)
             message = f"{entry.name} is running in the foreground {where}"
@@ -2122,12 +2127,13 @@ def run(
     dry_run: bool,
     no_status_bar: bool,
     command: tuple[str, ...],
+    replacing: Session | None = None,
 ) -> None:
     """Run a configured host or Compose application behind the hub."""
     try:
         _run(
             name, working_directory, selected_type, root, port, detach, config,
-            isolate, dry_run, no_status_bar, command,
+            isolate, dry_run, no_status_bar, command, replacing,
         )  # fmt: skip
     except PortInUse:
         # A project that names its own port finds it taken by its own running
@@ -2171,7 +2177,9 @@ def _run(
     dry_run: bool,
     no_status_bar: bool,
     command: tuple[str, ...],
+    replacing: Session | None = None,
 ) -> None:
+    """`replacing` is a live session `restart --dry-run` plans to stop first."""
     flags = registry.RunFlags(
         type=selected_type,
         root=str(root.resolve()) if root else None,
@@ -2189,6 +2197,7 @@ def _run(
         config=config,
         command=command,
         isolate=isolate,
+        freed_port=replacing.port if replacing else None,
     )
     if resolved.selected_type == "compose":
         # Compose owns the application's configuration; --project-root is
@@ -2231,7 +2240,7 @@ def _run(
         return
     plan = resolved.plan
     assert plan is not None
-    if _already_serving(
+    if not (replacing and replacing.name == plan.name) and _already_serving(
         plan.name,
         plan.project_root or resolved.cwd,
         refuse=resolved.explicit_run_settings,
@@ -2633,6 +2642,7 @@ def _resolve_application(
     isolate: bool = False,
     local_config: bool = True,
     starting: bool = True,
+    freed_port: int | None = None,
 ) -> ResolvedApplication:
     """Resolve the effective application once for running and persistence."""
     cwd = working_directory or Path.cwd()
@@ -2702,6 +2712,7 @@ def _resolve_application(
         pinned_from_flag=root_from_flag,
         isolate=isolate or settings.isolate,
         starting=starting,
+        freed_port=freed_port,
     )
     return ResolvedApplication(
         cwd=cwd,

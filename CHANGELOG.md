@@ -35,6 +35,8 @@ uses [Semantic Versioning](https://semver.org/).
   `restart NAME` from another directory said the project no longer existed, and
   `sessions list` showed it as missing. Run an affected project once more to
   correct it.
+- `restart --dry-run` shows the plan for an application that is running. It said
+  the application's own port was in use, then failed because it was running.
 - `save --extend` keeps `root` in `.localghost.toml`. It dropped the setting, so
   the next `run` could not find the application. `save --type compose --extend`
   keeps `name`, too.
