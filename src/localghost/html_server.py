@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -195,11 +196,22 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
 
+class Server(ThreadingHTTPServer):
+    # The hub makes a connection for each file a page asks for. Before Python 3.15
+    # only 5 may wait, and the rest of a burst try again a second or more later.
+    request_queue_size = socket.SOMAXCONN
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        # A browser that leaves a page part way hangs up, which is no error.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
+
 def main() -> None:
     port, bind = int(sys.argv[1]), sys.argv[2]
     handler = partial(Handler, directory=os.getcwd())
     with (
-        ThreadingHTTPServer((bind, port), handler) as server,
+        Server((bind, port), handler) as server,
         contextlib.suppress(KeyboardInterrupt),
     ):
         server.serve_forever()

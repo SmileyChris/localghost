@@ -66,6 +66,9 @@ uses [Semantic Versioning](https://semver.org/).
   ends commands in a traceback. localghost does without the value, or names the
   session record or `tailscale.json` that is no use to it. `sessions stop` never
   signals a process number below 2, which would reach everything you run.
+- The server for plain HTML folders keeps up with a page that asks for many files
+  at once. Past the first few, each waited a second or more. A browser that
+  leaves part way through no longer puts a traceback in the log.
 - `localghost run` says in one line that a command isn't there with `--detach` or
   `--isolate` too, and that the path of its socket is longer than the system
   allows. Each put a traceback in the log or on the terminal.

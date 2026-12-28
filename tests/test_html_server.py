@@ -1,7 +1,7 @@
 import http.client
+import socket
 import threading
 from functools import partial
-from http.server import ThreadingHTTPServer
 
 import pytest
 
@@ -16,7 +16,7 @@ def server(tmp_path, monkeypatch):
     (tmp_path / "inner" / "index.html").write_text("inner")
     (tmp_path / "style.css").write_text("body {}")
     handler = partial(html_server.Handler, directory=str(tmp_path))
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as running:
+    with html_server.Server(("127.0.0.1", 0), handler) as running:
         threading.Thread(target=running.serve_forever, daemon=True).start()
         yield tmp_path, running.server_address[1]
         running.shutdown()
@@ -27,6 +27,28 @@ def get(port, path, method="GET"):
     connection.request(method, path)
     response = connection.getresponse()
     return response, response.read()
+
+
+def test_connections_made_all_at_once_are_not_kept_waiting():
+    # Not serving yet, so the system has to hold them all.
+    with html_server.Server(("127.0.0.1", 0), html_server.Handler) as waiting:
+        clients = [
+            socket.create_connection(waiting.server_address, timeout=0.5)
+            for _ in range(100)
+        ]
+        for client in clients:
+            client.close()
+
+
+def test_a_client_that_hangs_up_is_not_logged(capsys):
+    with html_server.Server(("127.0.0.1", 0), html_server.Handler) as server:
+        for error in (BrokenPipeError, ConnectionResetError, ZeroDivisionError):
+            try:
+                raise error
+            except error:
+                server.handle_error(None, ("127.0.0.1", 1234))
+
+    assert capsys.readouterr().err.count("Traceback") == 1
 
 
 def test_inject_goes_before_the_last_body_end_or_at_the_end():
