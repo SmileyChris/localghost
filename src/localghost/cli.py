@@ -3566,7 +3566,7 @@ def _report_detached(
     project: str, *, attachable: bool = False, problem: str | None = None
 ) -> None:
     # A closed terminal is one way to get here, and has nowhere to report to.
-    with suppress(OSError):
+    try:
         sign_off()
         success(
             f"Detached from {project}; it's still running at {_proxy_origin(project)}."
@@ -3585,6 +3585,10 @@ def _report_detached(
         action("Stop it", f"{COMMAND} sessions stop {project}")
         if problem:
             warning("Compose could not finish starting the stack", [problem])
+    except OSError:
+        # Python tries again as it exits, and makes the status 120 if it can't.
+        with open(os.devnull, "wb") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())
 
 
 def _report_application_exit(name: str, status: int) -> None:

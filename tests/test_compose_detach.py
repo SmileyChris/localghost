@@ -1,10 +1,13 @@
 """Detaching from a foreground `docker compose up`."""
 
 import contextlib
+import fcntl
 import os
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -133,6 +136,40 @@ def test_a_second_hangup_cannot_end_the_handover(
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, previous)
+
+
+# What a detached run does with its terminal: the bar comes off, then a report.
+_REPORT = """
+import time
+from localghost import cli, statusbar
+with statusbar.pinned("http://shop.localhost", probe=lambda: False):
+    input()
+    time.sleep(0.5)
+cli._report_detached("shop")
+"""
+
+
+def test_a_closed_terminal_does_not_spoil_the_exit_status() -> None:
+    """Drawing on it failed, and so did Python's last flush of what could not be
+    shown there, which makes the exit status 120."""
+    user, program = os.openpty()
+    fcntl.ioctl(user, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+    child = subprocess.Popen(
+        [sys.executable, "-c", _REPORT],
+        stdin=subprocess.PIPE,
+        stdout=program,
+        stderr=program,
+        start_new_session=True,
+        env={**os.environ, "TERM": "xterm"},
+    )
+    os.close(program)
+    shown = b""
+    while b"shop.localhost" not in shown:
+        shown += os.read(user, 1024)
+    os.close(user)
+    child.communicate(b"\n", timeout=30)
+
+    assert child.returncode == 0
 
 
 def test_hangup_without_a_terminal_stops(client, tmp_path) -> None:

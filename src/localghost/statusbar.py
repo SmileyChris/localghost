@@ -287,8 +287,10 @@ class _Bar:
                 # Another thread was about to draw as the run ended.
                 return
             self._released = last
-            self._stream.write(text)
-            self._stream.flush()
+            # The terminal may be the very thing that has gone away.
+            with contextlib.suppress(OSError):
+                self._stream.write(text)
+                self._stream.flush()
 
     def draw(self) -> None:
         width, height = _terminal_size()
