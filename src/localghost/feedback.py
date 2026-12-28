@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -336,7 +337,11 @@ def _message(
 
 def _console(err: bool) -> Console:
     # What is printed holds names and paths, which are not ours to style.
-    return Console(stderr=err, highlight=False, markup=False, emoji=False)
+    console = Console(stderr=err, highlight=False, markup=False, emoji=False)
+    if not console.width:
+        # Rich believes COLUMNS=0, and has no room to print anything.
+        console.width = shutil.get_terminal_size().columns
+    return console
 
 
 def _rich_terminal(err: bool) -> bool:

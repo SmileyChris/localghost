@@ -277,6 +277,18 @@ def test_text_that_looks_like_markup_is_shown_as_it_is(monkeypatch, show, tty):
         assert part in shown
 
 
+@pytest.mark.parametrize("tty", [False, True], ids=["piped", "terminal"])
+def test_output_is_shown_when_columns_says_there_is_no_room(monkeypatch, tty):
+    stream = _Stream(tty)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "0")
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    feedback.info("Starting the hub")
+
+    assert "Starting the hub\n" in stream.getvalue()
+
+
 def test_interrupt_break_gives_the_terminal_echo_its_own_line(monkeypatch):
     stream = _Stream(tty=True)
     monkeypatch.setattr(sys, "stdout", stream)

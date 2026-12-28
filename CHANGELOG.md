@@ -75,6 +75,8 @@ uses [Semantic Versioning](https://semver.org/).
 - The status bar of a Compose run, or of one with `--isolate`, no longer says
   "starting" for good when `HTTP_PROXY` is set. It asked the proxy for the
   application, which only this machine can reach.
+- Messages are printed when the `COLUMNS` environment variable is 0, as it can be
+  where a terminal has no size. Most commands showed nothing at all.
 
 ## [4.10.0] - 2026-12-28
 
