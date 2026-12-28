@@ -5,6 +5,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Sharing on a public suffix such as `dev` works on a machine where
+  `localghost trust` hasn't been run. `hub up`, `hub down` and `tailscale share`
+  failed there with "unknown flag: --file", so nothing was shared and the hub
+  couldn't be started or stopped.
+
 ## [4.10.0] - 2026-12-28
 
 ### Added

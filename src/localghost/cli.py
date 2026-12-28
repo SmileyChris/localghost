@@ -3795,7 +3795,10 @@ def _run_proxy(
             action,
         ]
         if https_enabled:
-            command[6:6] = ["--file", str(resource_root / "proxy_compose_https.yaml")]
+            command[-1:-1] = [
+                "--file",
+                str(resource_root / "proxy_compose_https.yaml"),
+            ]
         if tailscale_state is not None:
             insertion = [
                 "--file",
@@ -3806,7 +3809,7 @@ def _run_proxy(
                     "--file",
                     str(resource_root / "proxy_compose_tailscale_https.yaml"),
                 ]
-            command[8:8] = insertion
+            command[-1:-1] = insertion
         if action == "down":
             # `bootstrap` sits behind a profile, so a plain `down` leaves its
             # exited container behind and Docker still reports the project as

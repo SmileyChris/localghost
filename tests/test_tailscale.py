@@ -1315,6 +1315,39 @@ def test_run_proxy_adds_tailnet_overlay(monkeypatch) -> None:
 PUBLIC_STATE = TailscaleState("example.com", "work", ("100.64.0.1",), {})
 
 
+@pytest.mark.parametrize("https_enabled", [False, True])
+@pytest.mark.parametrize("action", ["up", "down"])
+def test_run_proxy_names_every_file_before_the_action(
+    monkeypatch, action, https_enabled
+) -> None:
+    commands = []
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: PUBLIC_STATE)
+    monkeypatch.setattr(
+        cli_module.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            commands.append(command) or CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    cli_module._run_proxy(action, https_enabled=https_enabled)
+
+    command = next(entry for entry in commands if entry[:2] == ["docker", "compose"])
+    options = command[: command.index(action)]
+    files = [
+        Path(value).name
+        for flag, value in zip(options, options[1:], strict=False)
+        if flag == "--file"
+    ]
+    assert files == [
+        "proxy_compose.yaml",
+        *(["proxy_compose_https.yaml"] if https_enabled else []),
+        "proxy_compose_tailscale.yaml",
+    ]
+    assert ("--profile" in options) is (action == "down")
+    assert not {"--file", "--profile"} & set(command[len(options) :])
+
+
 def test_run_proxy_keeps_a_public_suffix_on_http(monkeypatch) -> None:
     commands = []
     monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: PUBLIC_STATE)
