@@ -61,6 +61,27 @@ def test_invalid_saved_state_is_actionable(monkeypatch, tmp_path) -> None:
         load_state()
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [{"tailnet": None}, {"suffix": 5}, {"gateway_ips": [5]}],
+    ids=str,
+)
+def test_saved_state_of_the_wrong_type_is_reported(
+    monkeypatch, tmp_path, damage
+) -> None:
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    save_state(TailscaleState("example.com", "tail1234", ("100.64.0.1",), {}))
+    path = tmp_path / "tailscale.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **damage}))
+
+    (field, value), *_ = damage.items()
+    with pytest.raises(TailscaleError) as raised:
+        load_state()
+    assert f"{field} can't be {json.dumps(value)}; remove that file" in str(
+        raised.value
+    )
+
+
 def test_saved_state_nobody_may_read_is_reported(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
     (tmp_path / "tailscale.json").write_text("{}")

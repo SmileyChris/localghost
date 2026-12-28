@@ -25,6 +25,7 @@ from keyring.errors import KeyringError
 
 from .feedback import COMMAND
 from .paths import state_directory
+from .records import checked
 
 API_ROOT = "https://api.tailscale.com/api/v2"
 TOKEN_URL = f"{API_ROOT}/oauth/token"
@@ -88,14 +89,17 @@ def load_state() -> TailscaleState | None:
         return None
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-        return TailscaleState(
-            tailnet=value["tailnet"],
-            suffix=validate_suffix(value["suffix"], saved=True),
-            gateway_ips=tuple(value["gateway_ips"]),
-            previous_split_dns=value["previous_split_dns"],
-            tag=value.get("tag", "tag:localghost"),
-            node=value.get("node"),
+        state = checked(
+            TailscaleState(
+                tailnet=value["tailnet"],
+                suffix=value["suffix"],
+                gateway_ips=tuple(value["gateway_ips"]),
+                previous_split_dns=value["previous_split_dns"],
+                tag=value.get("tag", "tag:localghost"),
+                node=value.get("node"),
+            )
         )
+        return replace(state, suffix=validate_suffix(state.suffix, saved=True))
     except OSError as exc:
         raise TailscaleError(
             f"could not read the saved Tailscale state in {path}: {exc.strerror}"

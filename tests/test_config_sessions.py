@@ -227,6 +227,54 @@ def test_unreadable_session_metadata_is_reported_not_silently_dropped(
     assert "broken.json" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [{"pid": "8000"}, {"name": None}, {"cwd": None}, {"log": 5}],
+    ids=str,
+)
+def test_a_record_with_a_value_of_the_wrong_type_is_reported(
+    tmp_path, monkeypatch, capsys, damage
+):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "state"))
+    session = create(
+        mode="host",
+        name="shop",
+        port=8080,
+        cwd=tmp_path,
+        command=("server",),
+        log=None,
+        pid=None,
+    )
+    path = session_store.state_dir() / f"{session.id}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **damage}))
+
+    assert sessions() == []
+
+    (field, value), *_ = damage.items()
+    assert f"{path.name}: {field} can't be {json.dumps(value)}" in " ".join(
+        capsys.readouterr().err.split()
+    )
+
+
+def test_what_a_record_can_do_without_need_not_be_of_the_right_type(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "state"))
+    session = create(
+        mode="host",
+        name="shop",
+        port=8080,
+        cwd=tmp_path,
+        command=("server",),
+        log=None,
+        pid=None,
+    )
+    path = session_store.state_dir() / f"{session.id}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "routed": [5]}))
+
+    assert [item.routed for item in sessions()] == [()]
+
+
 def test_stop_keeps_the_record_when_the_process_survives(tmp_path, monkeypatch):
     """Unlinking a surviving session would orphan the process beyond recovery."""
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "state"))

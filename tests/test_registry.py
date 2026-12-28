@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from subprocess import CompletedProcess
 
+import pytest
 from click.testing import CliRunner
 
 from localghost import cli as cli_module
@@ -47,6 +48,38 @@ def test_entries_skips_unreadable_files(tmp_path, monkeypatch):
     (tmp_path / "registry" / "bad.json").write_text("{not json")
     entries = registry.entries()
     assert [e.name for e in entries] == ["good"]
+
+
+def _damage(entry, values):
+    path = registry.registry_dir() / f"{entry}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
+
+
+@pytest.mark.parametrize("damage", [{"name": 5}, {"directory": None}], ids=str)
+def test_entries_skips_values_of_the_wrong_type(tmp_path, monkeypatch, damage):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    registry.record("bad", tmp_path, "vite")
+    registry.record("good", tmp_path, "vite")
+    _damage("bad", damage)
+
+    assert [e.name for e in registry.entries()] == ["good"]
+
+
+@pytest.mark.parametrize("flags", ["x", {"root": 5}, {"command": [5]}], ids=str)
+def test_flags_of_the_wrong_type_count_as_none(tmp_path, monkeypatch, flags):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    registry.record("blog", tmp_path, "vite", flags=registry.RunFlags(root="app"))
+    _damage("blog", {"flags": flags})
+
+    assert [e.flags for e in registry.entries()] == [registry.RunFlags()]
+
+
+def test_an_entry_outlives_a_start_time_that_is_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    registry.record("blog", tmp_path, "vite")
+    _damage("blog", {"last_started": None})
+
+    assert [e.name for e in registry.entries()] == ["blog"]
 
 
 def test_entries_empty_when_directory_missing(tmp_path, monkeypatch):

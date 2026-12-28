@@ -471,7 +471,7 @@ def test_restart_dry_run_plans_a_running_compose_project(
     project, stopped, monkeypatch
 ) -> None:
     registry.record("blog", project, "compose", detached=True)
-    _session(project, mode="compose", cwd=project, port=None, pid=None)
+    _session(project, mode="compose", cwd=project, port=0, pid=None)
     running = cli_module.sessions()[0]
     monkeypatch.setattr(cli_module, "live_session", lambda name: running)
     monkeypatch.setattr(

@@ -280,7 +280,7 @@ def started(monkeypatch) -> dict:
         store.clean(name)
         store.create(
             mode="forward" if registry.is_forward(entry) else entry.type,
-            name=name, port=8000, cwd=None, command=(), log=None,
+            name=name, port=8000, cwd=entry.directory, command=(), log=None,
             pid=calls.get("pid", os.getpid()),
         )  # fmt: skip
         return CompletedProcess(command, 0, "")
@@ -938,6 +938,21 @@ def test_stopping_leaves_alone_a_process_it_cannot_identify(
 ) -> None:
     session = _record(tmp_path, "shop")
     monkeypatch.setattr(processes, "identity", lambda pid: "")
+    for kill in ("kill", "killpg"):
+        monkeypatch.setattr(
+            store.os, kill, lambda pid, number: number and pytest.fail("signalled")
+        )
+
+    with pytest.raises(click.ClickException, match="can't tell whether process"):
+        store.stop(session)
+
+    assert store.read(session.id) is not None
+
+
+@pytest.mark.parametrize("pid", [1, -1])
+def test_stopping_never_signals_every_process(tmp_path, monkeypatch, pid) -> None:
+    """killpg(1) and kill(-1) reach all that this user may signal."""
+    session = _record(tmp_path, "shop", pid=pid)
     for kill in ("kill", "killpg"):
         monkeypatch.setattr(
             store.os, kill, lambda pid, number: number and pytest.fail("signalled")

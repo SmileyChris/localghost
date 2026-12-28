@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .feedback import warning
 from .paths import state_directory
+from .records import checked
 
 
 @dataclass(frozen=True)
@@ -180,14 +181,18 @@ def _write(entry: RegistryEntry) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _read_flags(payload: dict[str, object]) -> RunFlags:
-    return RunFlags(
-        type=payload.get("type"),
-        root=payload.get("root"),
-        port=payload.get("port"),
-        config=payload.get("config"),
-        isolate=payload.get("isolate") is True,
-        command=tuple(payload.get("command") or ()),
+def _read_flags(payload: object) -> RunFlags:
+    if not isinstance(payload, dict):
+        return RunFlags()
+    return checked(
+        RunFlags(
+            type=payload.get("type"),
+            root=payload.get("root"),
+            port=payload.get("port"),
+            config=payload.get("config"),
+            isolate=payload.get("isolate") is True,
+            command=tuple(payload.get("command") or ()),
+        )
     )
 
 
@@ -200,21 +205,24 @@ def entries() -> list[RegistryEntry]:
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            result.append(
+            entry = checked(
                 RegistryEntry(
                     hostname=payload["hostname"],
                     name=payload["name"],
                     directory=payload.get("directory"),
                     type=payload["type"],
-                    last_started=payload["last_started"],
+                    # Listed last if it isn't a time, rather than not at all.
+                    last_started=str(payload["last_started"]),
                     detached=payload.get("detached") is True,
                     isolated=payload.get("isolated") is True,
-                    flags=_read_flags(payload.get("flags") or {}),
+                    flags=_read_flags(payload.get("flags")),
                     forward_state=payload.get("forward_state"),
                 )
             )
         except (OSError, ValueError, KeyError, TypeError):
             continue
+        if entry.directory is not None or is_forward(entry):
+            result.append(entry)
     return result
 
 

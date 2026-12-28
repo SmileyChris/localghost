@@ -28,6 +28,7 @@ from . import processes, registry
 from .compose import TAILNET_LABEL
 from .feedback import COMMAND, info, warning
 from .paths import state_directory
+from .records import checked
 
 _STOP_GRACE_SECONDS = 10
 _KILL_SECONDS = 5
@@ -164,7 +165,12 @@ def _load(path: Path) -> Session:
 
 def _session(payload: dict[str, object]) -> Session:
     # A later version may have added fields; the rest of its record still holds.
-    return Session(**{key: payload[key] for key in payload if key in _KNOWN})
+    session = checked(
+        Session(**{key: payload[key] for key in payload if key in _KNOWN})
+    )
+    if session.cwd is None and session.mode != "forward":
+        raise TypeError("cwd can't be null")
+    return session
 
 
 _KNOWN = _FIELDS | {"id"}
@@ -300,11 +306,14 @@ def _signallable(session: Session) -> bool:
     """Whether the recorded process is certainly still the application.
 
     `alive` gives one that can't be identified the benefit of the doubt. That
-    is no reason to kill it.
+    is no reason to kill it. Nor is a damaged record's 1 or -1 a process: a
+    signal to those would reach every one that this user has.
     """
-    return alive(session) and (
-        not session.identity
-        or processes.identity(session.pid or 0) == session.identity
+    pid = session.pid or 0
+    return (
+        pid > 1
+        and alive(session)
+        and (not session.identity or processes.identity(pid) == session.identity)
     )
 
 
