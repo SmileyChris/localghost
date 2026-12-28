@@ -1299,13 +1299,12 @@ def sessions_logs(target: str, follow: bool) -> None:
             "its output is there, not in a log."
         )
         return
-    log = Path(session.log)
-    if not log.exists():
+    if not session.log or not Path(session.log).exists():
         click.echo(f"{session.name} has no log yet.")
         return
     # Each read ends where the log does so far, which can be inside a character.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    with log.open("rb") as handle:
+    with session_records.open_log(session) as handle:
         text = decoder.decode(handle.read(), final=not follow)
         click.echo(_readable_log(text), nl=False)
         if not follow:

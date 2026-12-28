@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields
 from pathlib import Path
+from typing import BinaryIO
 
 import click
 
@@ -509,6 +510,15 @@ def read(session_id: str) -> Session | None:
         return _load(_path(session_id))
     except (OSError, ValueError, TypeError):
         return None
+
+
+def open_log(session: Session) -> BinaryIO:
+    try:
+        return Path(session.log).open("rb")
+    except OSError as exc:
+        raise click.ClickException(
+            f"could not read the log of {session.name}: {exc}"
+        ) from exc
 
 
 def mark_detached(session_id: str, detached: bool) -> None:

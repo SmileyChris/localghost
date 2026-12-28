@@ -35,6 +35,8 @@ uses [Semantic Versioning](https://semver.org/).
   with an unquoted `2024-13-01`, instead of ending in a traceback.
 - `localghost sessions logs --follow` waits for the rest of a character that is
   only half written, so accents and emoji no longer turn into replacement marks.
+- `localghost sessions logs` and `sessions attach` say so when a log is missing
+  or cannot be read, instead of ending in a traceback.
 
 ## [4.10.0] - 2026-12-28
 

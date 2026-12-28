@@ -38,6 +38,7 @@ from .sessions import (
     alive,
     create,
     mark_detached,
+    open_log,
     socket_path_for,
     state_dir,
 )
@@ -388,7 +389,7 @@ def _follow_log(
     """
     old_handlers = _install_termination_handlers()
     try:
-        with _claim_detach_key() as key, Path(session.log).open("rb") as log:
+        with _claim_detach_key() as key, open_log(session) as log:
             lines = log.read().splitlines(keepends=True)[-_TAIL_LINES:]
             _write_all(sys.stdout.fileno(), b"".join(lines))
             while True:

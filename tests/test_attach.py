@@ -408,6 +408,15 @@ def test_attaching_to_a_dead_socket_says_so(terminal, tmp_path) -> None:
         )
 
 
+def test_attaching_to_a_run_whose_log_is_gone_says_so(terminal, tmp_path) -> None:
+    with pytest.raises(click.ClickException, match="could not read the log of demo"):
+        attach.attach(
+            _session(tmp_path, log=tmp_path / "gone.log"),
+            public_origin="http://demo.localhost",
+            secondary_origin=None,
+        )
+
+
 def test_following_a_detached_log_shows_it_and_ends_with_the_application(
     terminal, tmp_path, monkeypatch
 ) -> None:

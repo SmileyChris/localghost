@@ -111,6 +111,24 @@ def test_sessions_logs_reports_a_missing_log(tmp_path) -> None:
     assert "has no log yet" in result.output
 
 
+def test_sessions_logs_reports_a_record_without_a_log(tmp_path) -> None:
+    session = _session(tmp_path, log=None)
+
+    result = CliRunner().invoke(cli, ["sessions", "logs", session.id])
+
+    assert result.exit_code == 0, result.output
+    assert "has no log yet" in result.output
+
+
+def test_sessions_logs_reports_a_log_it_cannot_read(tmp_path) -> None:
+    session = _session(tmp_path, log=tmp_path)
+
+    result = CliRunner().invoke(cli, ["sessions", "logs", session.id])
+
+    assert result.exit_code == 1
+    assert "could not read the log of demo" in result.output
+
+
 def test_sessions_logs_defers_to_compose_for_compose_sessions(
     tmp_path, monkeypatch
 ) -> None:
