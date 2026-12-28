@@ -38,7 +38,7 @@ def _read_run_table(path: Path) -> dict:
     try:
         with path.open("rb") as stream:
             document = tomllib.load(stream)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         raise click.ClickException(f"could not read {path}: {exc}") from exc
     values = document.get("run", {})
     if not isinstance(values, dict):

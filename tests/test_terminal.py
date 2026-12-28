@@ -48,6 +48,15 @@ def test_an_unrecognised_host_is_not_named(proc: Path) -> None:
     assert terminal.describe(20) is None
 
 
+def test_a_name_cut_inside_a_character_is_only_unrecognised(proc: Path) -> None:
+    # Linux keeps the first 15 bytes of a name, wherever that ends.
+    (proc / "10").mkdir()
+    (proc / "10" / "stat").write_bytes(b"10 (caf\xc3) S 1 10 10 0 0 0 0 0\n")
+    _proc(proc, 20, "bash", 10, 20, PTS_0)
+
+    assert terminal.describe(20) is None
+
+
 def test_a_process_with_no_terminal_anywhere_is_not_named(proc: Path) -> None:
     _proc(proc, 10, "systemd", 1, 10, 0)
     _proc(proc, 20, "python", 10, 20, 0)

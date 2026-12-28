@@ -4961,9 +4961,10 @@ def _ensure_ignored(path: Path) -> None:
     if status != 1:  # 0: already ignored; 128: not a git checkout
         return
     gitignore = path.parent / ".gitignore"
-    existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
-    separator = "\n" if existing and not existing.endswith("\n") else ""
-    gitignore.write_text(f"{existing}{separator}{path.name}\n", encoding="utf-8")
+    existing = gitignore.read_bytes() if gitignore.exists() else b""
+    separator = "\n" if existing and not existing.endswith(b"\n") else ""
+    with gitignore.open("ab") as handle:
+        handle.write(f"{separator}{path.name}\n".encode())
     shown = (
         Path(gitignore.name)
         if gitignore.parent.resolve() == Path.cwd().resolve()

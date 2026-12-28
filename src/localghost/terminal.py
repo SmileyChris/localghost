@@ -40,7 +40,7 @@ _PROC = Path("/proc")
 def _stat(pid: int) -> tuple[str, int, int, int] | None:
     """(comm, ppid, session id, tty_nr) for a process, or None."""
     try:
-        raw = (_PROC / str(pid) / "stat").read_text()
+        raw = (_PROC / str(pid) / "stat").read_text(errors="replace")
     except OSError:
         return None
     # comm is parenthesised and may itself hold spaces or parentheses.

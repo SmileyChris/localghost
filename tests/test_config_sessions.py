@@ -40,6 +40,14 @@ def test_config_update_requires_extend_noninteractive_and_backups(tmp_path: Path
     assert load_config(path).type == "compose"
 
 
+def test_config_that_is_not_utf8_is_named(tmp_path: Path):
+    path = tmp_path / ".localghost.toml"
+    path.write_bytes(b'[run]\nname = "caf\xe9"\n')
+
+    with pytest.raises(click.ClickException, match="could not read .*localghost.toml"):
+        load_config(path)
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [

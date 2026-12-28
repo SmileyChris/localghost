@@ -48,6 +48,10 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost run` and `save` take `COMPOSE_PROJECT_NAME` from a `.env` that is
   not all UTF-8, as Compose does, and name a `.env` they may not read. Both ended
   in a traceback.
+- A `.localghost.toml` that is not UTF-8 is named in a message instead of a
+  traceback, and `localghost save --local` only adds its line to `.gitignore`. It
+  wrote the whole file again, with its line endings changed, and failed if that
+  was not UTF-8.
 
 ## [4.10.0] - 2026-12-28
 

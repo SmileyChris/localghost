@@ -642,6 +642,28 @@ def test_save_keeps_local_settings_out_of_the_shared_file(
         )
 
 
+def test_save_local_leaves_the_rest_of_gitignore_as_it_was(
+    monkeypatch, tmp_path
+) -> None:
+    """It was read as UTF-8 and written again whole, line endings and all."""
+    monkeypatch.setattr("localghost.ports.port_available", lambda port: True)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_bytes(b"# d\xe9j\xe0 vu\r\nnode_modules")
+
+    result = CliRunner().invoke(
+        cli,
+        ["save", "-C", str(tmp_path), "--no-input", "--local", "--name", "demo"]
+        + ["--port", "8000", "--", "./server"],
+        env={"GIT_CONFIG_GLOBAL": "/dev/null", "XDG_CONFIG_HOME": str(tmp_path)},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert gitignore.read_bytes() == (
+        b"# d\xe9j\xe0 vu\r\nnode_modules\n.localghost.local.toml\n"
+    )
+
+
 @pytest.mark.parametrize("local", [False, True])
 def test_save_keeps_the_root_a_config_already_has(
     monkeypatch, tmp_path, local
