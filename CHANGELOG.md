@@ -57,7 +57,8 @@ uses [Semantic Versioning](https://semver.org/).
   detaching ended it, and a full disk stopped its output. `localghost status` and
   `sessions` still list what they can.
 - A command that cannot use a file or folder says which one and why, instead of
-  ending in a traceback.
+  ending in a traceback. So does one whose output cannot be written, as on a full
+  disk, and its exit status is 1, not 120.
 - `localghost status` and `sessions` list the other projects when one is in a
   folder you may not look into. On Python 3.13 and older they ended in a
   traceback, as `restart` and `sessions stop` did for that project.

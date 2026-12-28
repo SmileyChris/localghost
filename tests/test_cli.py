@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -21,6 +23,22 @@ def test_version_is_machine_readable() -> None:
 
     assert result.exit_code == 0, result.output
     assert result.output == f"{LOCALGHOST_VERSION}\n"
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="Linux only")
+@pytest.mark.parametrize("command", ["sessions", "--version"])
+def test_output_that_cannot_be_written_is_an_error(tmp_path, command) -> None:
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run(
+            [sys.executable, "-m", "localghost", command],
+            env={**os.environ, "LOCALGHOST_STATE_DIR": str(tmp_path)},
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    assert result.returncode == 1
+    assert result.stderr == "Error: [Errno 28] No space left on device\n"
 
 
 def test_default_command_starts_the_bundled_proxy(monkeypatch) -> None:

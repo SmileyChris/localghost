@@ -232,16 +232,25 @@ class ResolvedApplication:
 
 
 class _Cli(click.Group):
-    def invoke(self, ctx: click.Context) -> object:
+    def main(self, *args: object, **extra: object) -> object:
         try:
-            return super().invoke(ctx)
-        except BrokenPipeError:
-            # Whatever read the output has gone; Click ends quietly by itself.
-            raise
+            return super().main(*args, **extra)
         except OSError as exc:
             # A file or folder that could not be used: this names it and says why,
             # which a traceback would only bury.
-            raise click.ClickException(str(exc)) from exc
+            click.ClickException(str(exc)).show()
+            _drop_unwritten_output()
+            sys.exit(1)
+
+
+def _drop_unwritten_output() -> None:
+    """Drop what stdout won't take, as Python tries again on exit and ends with 120."""
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except OSError:
+        with open(os.devnull, "wb") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())
 
 
 @click.group(
@@ -3603,9 +3612,7 @@ def _report_detached(
         if problem:
             warning("Compose could not finish starting the stack", [problem])
     except OSError:
-        # Python tries again as it exits, and makes the status 120 if it can't.
-        with open(os.devnull, "wb") as nowhere:
-            os.dup2(nowhere.fileno(), sys.stdout.fileno())
+        _drop_unwritten_output()
 
 
 def _report_application_exit(name: str, status: int) -> None:
@@ -4202,7 +4209,7 @@ def _detect_root_rotation(certificate: PublicCertificate) -> bool:
         return False
     try:
         previous = path.read_text().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return previous and previous != certificate.fingerprint
 

@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import click
 import pytest
@@ -601,6 +602,38 @@ def test_enable_https_forces_mkcert_reinstall_on_root_rotation(
         "zen install",
     ]
     assert (tmp_path / "root-fingerprint").read_text() == certificate.fingerprint
+
+
+@pytest.fixture
+def trusting(monkeypatch, tmp_path) -> PublicCertificate:
+    """The root `trust install` gets, which it only pretends to install."""
+    (tmp_path / "rootCA.pem").write_bytes(CERTIFICATE_PEM)
+    certificate = PublicCertificate.parse(CERTIFICATE_PEM)
+    installer = SimpleNamespace(install=lambda **kwargs: None)
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
+    monkeypatch.setattr("localghost.cli._bootstrap_public_root", lambda: certificate)
+    for name in ("MkcertInstaller", "ZenNssInstaller"):
+        monkeypatch.setattr(f"localghost.cli.{name}", lambda path, **kwargs: installer)
+    return certificate
+
+
+def test_a_damaged_fingerprint_does_not_stop_trust(trusting, tmp_path) -> None:
+    (tmp_path / "root-fingerprint").write_bytes(b"\xff")
+
+    result = CliRunner().invoke(cli, ["trust", "install"])
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "root-fingerprint").read_text() == trusting.fingerprint
+
+
+def test_a_fingerprint_that_cannot_be_saved_is_named(trusting, tmp_path) -> None:
+    (tmp_path / "root-fingerprint").mkdir()
+
+    result = CliRunner().invoke(cli, ["trust", "install"])
+
+    assert result.exit_code == 1
+    assert f"Is a directory: '{tmp_path / 'root-fingerprint'}'" in result.output
 
 
 def test_bootstrap_writes_public_root_atomically(monkeypatch, tmp_path) -> None:
