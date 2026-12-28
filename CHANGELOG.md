@@ -20,6 +20,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.
+- `tailscale share` and `unshare` say so when the Tailscale API hangs up part way.
+  They ended in a traceback, which could leave the hub half shared.
 
 ## [4.10.0] - 2026-12-28
 

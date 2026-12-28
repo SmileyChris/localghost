@@ -336,6 +336,21 @@ def test_http_probe_treats_a_refused_connection_as_not_ready():
     assert statusbar.http_probe(url)() is False
 
 
+def test_http_probe_treats_an_answer_that_is_not_http_as_not_ready():
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"220 mail.example\r\n")
+
+    threading.Thread(target=serve, daemon=True).start()
+    with listener:
+        port = listener.getsockname()[1]
+        assert statusbar.http_probe(f"http://127.0.0.1:{port}/")() is False
+
+
 def test_bar_renders_the_step_it_is_waiting_on():
     drawn = visible(statusbar._bar_line(URL, 80, spinner="⠋", message="starting hub"))
 

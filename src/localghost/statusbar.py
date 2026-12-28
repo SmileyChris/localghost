@@ -15,6 +15,7 @@ header at the top would silently destroy it.
 from __future__ import annotations
 
 import contextlib
+import http.client
 import os
 import queue
 import shutil
@@ -235,7 +236,7 @@ def http_probe(url: str, timeout: float = 1.0) -> Callable[[], bool]:
                 return response.status not in _GATEWAY_STATUSES
         except urllib.error.HTTPError as error:
             return error.code not in _GATEWAY_STATUSES
-        except (OSError, urllib.error.URLError, ValueError):
+        except (OSError, http.client.HTTPException, ValueError):
             return False
 
     return probe

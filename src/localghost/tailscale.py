@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import ipaddress
 import json
 import os
@@ -32,6 +33,9 @@ MACHINES_CONSOLE_URL = "https://console.tailscale.com/admin/machines"
 DNS_CONSOLE_URL = "https://console.tailscale.com/admin/dns"
 KEYRING_SERVICE = "localghost-tailscale"
 _SUFFIX = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+# A failure to connect is a URLError, which is an OSError. One after that, such
+# as a server hanging up, isn't wrapped, and can be either of these.
+_REQUEST_ERRORS = (OSError, http.client.HTTPException)
 
 
 class TailscaleError(RuntimeError):
@@ -435,7 +439,7 @@ def fetch_public_root(suffix: str, gateway_ips: tuple[str, ...] = ()) -> bytes:
         if gateway_ips
         else [(host, host) for host in hosts]
     )
-    last_error: urllib.error.URLError | None = None
+    last_error: Exception | None = None
     for candidate, host in attempts:
         try:
             address = str(ipaddress.ip_address(candidate))
@@ -448,7 +452,7 @@ def fetch_public_root(suffix: str, gateway_ips: tuple[str, ...] = ()) -> bytes:
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 value = response.read(_MAX_ROOT_BYTES + 1)
-        except urllib.error.URLError as exc:
+        except _REQUEST_ERRORS as exc:
             last_error = exc
             continue
         if len(value) > _MAX_ROOT_BYTES:
@@ -547,7 +551,7 @@ def describe_hub(hub: TailnetHub) -> TailnetHub:
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
                 raw = response.read(_MAX_ROOT_BYTES + 1)
-        except (urllib.error.URLError, OSError):
+        except _REQUEST_ERRORS:
             continue
         if len(raw) > _MAX_ROOT_BYTES:
             raise TailscaleError(f"{hub.name} returned an oversized description")
@@ -574,7 +578,9 @@ def _request(
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace").strip()
+        detail = ""
+        with suppress(*_REQUEST_ERRORS):
+            detail = exc.read().decode(errors="replace").strip()
         raise APIError(
             exc.code, f"Tailscale API returned HTTP {exc.code}: {detail or exc.reason}"
         ) from exc
@@ -582,9 +588,13 @@ def _request(
         raise TailscaleError(
             f"could not reach the Tailscale API: {exc.reason}"
         ) from exc
+    except _REQUEST_ERRORS as exc:
+        raise TailscaleError(
+            f"lost the connection to the Tailscale API: {exc}"
+        ) from exc
     if not raw:
         return {}
     try:
         return json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise TailscaleError("Tailscale API returned invalid JSON") from exc

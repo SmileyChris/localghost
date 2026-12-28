@@ -1,5 +1,8 @@
 import json
+import socket
 import stat
+import threading
+from http.client import IncompleteRead, RemoteDisconnected
 from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -290,6 +293,32 @@ def test_api_reports_http_and_network_errors(monkeypatch) -> None:
         API("token").split_dns("-")
 
 
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (b"", "lost the connection .* without response"),
+        (b"not HTTP\r\n\r\n", "lost the connection .* not HTTP"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{", "lost the connection"),
+        (b"HTTP/1.1 200 OK\r\n\r\n\xff", "invalid JSON"),
+        (b"HTTP/1.1 500 Oh no\r\nContent-Length: 9\r\n\r\n{", "HTTP 500: Oh no"),
+    ],
+    ids=["silent", "nonsense", "cut short", "not UTF-8", "error cut short"],
+)
+def test_api_reports_a_server_that_hangs_up(answer, message) -> None:
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(answer)
+
+    threading.Thread(target=serve, daemon=True).start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    with listener, pytest.raises(TailscaleError, match=message):
+        tailscale_module._request(url, method="GET", data=None, headers={})
+
+
 def test_auth_key_tag_rejection_points_at_the_policy_file(monkeypatch) -> None:
     error = HTTPError(
         "url",
@@ -417,6 +446,23 @@ def test_fetch_public_root_success_and_failure(monkeypatch) -> None:
     )
     with pytest.raises(TailscaleError, match="could not download"):
         tailscale_module.fetch_public_root("tail1234")
+
+
+@pytest.mark.parametrize("failure", [RemoteDisconnected(), IncompleteRead(b"")])
+def test_a_gateway_that_hangs_up_is_passed_over(monkeypatch, failure) -> None:
+    description = json.dumps({"suffix": "wrk", "root": "root"}).encode()
+    answers = iter([failure, Response(b"root"), failure, Response(description)])
+
+    def urlopen(*args, **kwargs):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", urlopen)
+    assert tailscale_module.fetch_public_root("tail1234") == b"root"
+    hub = TailnetHub("localghost-wrk.tail.ts.net", ("100.64.0.10", "fd7a::1"))
+    assert tailscale_module.describe_hub(hub).suffix == "wrk"
 
 
 def test_fetch_public_root_rejects_an_oversized_response(monkeypatch) -> None:
