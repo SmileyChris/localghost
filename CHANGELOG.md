@@ -18,7 +18,8 @@ uses [Semantic Versioning](https://semver.org/).
 - Resizing the terminal during a run no longer freezes or crashes it, which was
   most likely when dragging the window's edge while the application was printing.
 - `run` works in a folder with braces in its path, where it ended in a traceback
-  for a Django project with a virtualenv.
+  for a Django project with a virtualenv, and in one with `${`, where Docker
+  refused to start the bridge.
 
 ## [4.10.0] - 2026-12-28
 

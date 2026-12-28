@@ -343,6 +343,13 @@ def test_bridge_passes_the_hubs_forwarded_headers_through():
     ]
 
 
+def test_bridge_keeps_a_dollar_sign_in_the_project_path():
+    # Compose reads `$` as the start of a variable, and `$$` as itself.
+    bridge = runner.create_run_bridge_compose("demo", 8123, Path("/work/pay${ment"))
+    labels = bridge["services"]["bridge"]["labels"]
+    assert "io.localghost.source-path=/work/pay$${ment" in labels
+
+
 def test_bridge_health_follows_the_application_port():
     # The hub drops the route of a container that is not healthy, so the ghost
     # page takes over when the application dies instead of a bare 502. The

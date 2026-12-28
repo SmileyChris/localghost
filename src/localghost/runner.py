@@ -841,7 +841,9 @@ def create_run_bridge_compose(
     if not tailnet:
         labels.append(KEPT_OFF_TAILNET)
     if source_path is not None:
-        labels.append(f"io.localghost.source-path={source_path}")
+        # Compose would read a `$` in the path as the start of a variable.
+        escaped = str(source_path).replace("$", "$$")
+        labels.append(f"io.localghost.source-path={escaped}")
     service["labels"] = CommentedSeq(labels)
     document = CommentedMap({"services": CommentedMap({"bridge": service})})
     document["networks"] = CommentedMap(
