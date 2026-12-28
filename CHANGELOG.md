@@ -11,6 +11,10 @@ uses [Semantic Versioning](https://semver.org/).
   `localghost trust` hasn't been run. `hub up`, `hub down` and `tailscale share`
   failed there with "unknown flag: --file", so nothing was shared and the hub
   couldn't be started or stopped.
+- `tailscale share` fails, and puts the tailnet's DNS back, when Docker couldn't
+  make the gateway and the hub was already running. It reported success, with
+  tailnet names pointing at nothing. `run` and `hub up` show Docker's error then
+  too, where they said that the gateway keeps retrying.
 
 ## [4.10.0] - 2026-12-28
 

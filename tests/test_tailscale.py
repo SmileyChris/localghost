@@ -1276,6 +1276,28 @@ def test_up_tolerates_an_unready_gateway(monkeypatch) -> None:
     cli_module._run_proxy("up", https_enabled=True)
 
 
+def test_up_fails_without_a_gateway_to_wait_for(monkeypatch) -> None:
+    # The hub was healthy before this, so its health can't excuse the failure.
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: PUBLIC_STATE)
+    warnings: list = []
+    monkeypatch.setattr(
+        cli_module, "warning", lambda *args, **kwargs: warnings.append(args)
+    )
+
+    def run(command, **kwargs):
+        if command[:2] == ["docker", "compose"]:
+            return CompletedProcess(command, 1, "", "no such image")
+        hub = "label=com.docker.compose.service=traefik" in command
+        return CompletedProcess(command, 0, "Up 3 hours (healthy)\n" * hub, "")
+
+    monkeypatch.setattr(cli_module.subprocess, "run", run)
+
+    with pytest.raises(click.exceptions.Exit) as stopped:
+        cli_module._run_proxy("up")
+    assert stopped.value.exit_code == 1
+    assert warnings == [("Hub command failed", ["no such image"])]
+
+
 def test_only_the_gateway_failed_checks_both_services(monkeypatch) -> None:
     health = {"traefik": "healthy", "tailscale-gateway": "starting"}
     monkeypatch.setattr(
@@ -1286,6 +1308,25 @@ def test_only_the_gateway_failed_checks_both_services(monkeypatch) -> None:
     assert cli_module._only_the_gateway_failed() is False
     health.update({"traefik": "healthy", "tailscale-gateway": "healthy"})
     assert cli_module._only_the_gateway_failed() is False
+
+
+@pytest.mark.parametrize(
+    ("gateway", "retrying"),
+    [
+        ("unhealthy", True),
+        ("running", True),
+        ("not running", False),
+        ("unknown", False),
+    ],
+)
+def test_only_a_gateway_that_exists_keeps_retrying(
+    monkeypatch, gateway, retrying
+) -> None:
+    health = {"traefik": "healthy", "tailscale-gateway": gateway}
+    monkeypatch.setattr(
+        cli_module, "_service_health", lambda service: health[service]
+    )
+    assert cli_module._only_the_gateway_failed() is retrying
 
 
 def test_run_proxy_adds_tailnet_overlay(monkeypatch) -> None:

@@ -1709,11 +1709,14 @@ def _tailscale_gateway_health() -> str:
 
 
 def _only_the_gateway_failed() -> bool:
-    """After a failed up: the local hub is healthy, only the mirror is not."""
-    return (
-        _service_health("traefik") == "healthy"
-        and _service_health("tailscale-gateway") != "healthy"
-    )
+    """After a failed up: the local hub is healthy, only the mirror is not.
+
+    There has to be a gateway to keep retrying. Without one, `up` failed before
+    making it, and the hub is only healthy from an earlier start.
+    """
+    return _service_health("traefik") == "healthy" and _service_health(
+        "tailscale-gateway"
+    ) in {"starting", "unhealthy", "running"}
 
 
 def _service_health(service: str) -> str:
