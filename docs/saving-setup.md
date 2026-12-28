@@ -225,7 +225,8 @@ sure of; a project that needs one can still write it with a plain
 
 Localghost safely extends compatible Compose overrides, preserves comments,
 and creates a `.bak` file before changing an existing artifact. It refuses
-configuration that conflicts with the required network or Traefik labels.
+configuration that conflicts with the required network or Traefik labels, and an
+override with a `%YAML 1.1` or `%TAG` directive, which it could not keep.
 
 An existing `.localghost.toml` is left alone unless `--extend` is supplied or
 an interactive update is confirmed. Unknown keys are rejected rather than
