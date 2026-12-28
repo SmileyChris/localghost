@@ -233,24 +233,24 @@ def entries() -> list[RegistryEntry]:
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            entry = checked(
-                RegistryEntry(
-                    hostname=payload["hostname"],
-                    name=payload["name"],
-                    directory=payload.get("directory"),
-                    type=payload["type"],
-                    # Listed last if it isn't a time, rather than not at all.
-                    last_started=str(payload["last_started"]),
-                    detached=payload.get("detached") is True,
-                    isolated=payload.get("isolated") is True,
-                    flags=_read_flags(payload.get("flags")),
-                    forward_state=payload.get("forward_state"),
+            result.append(
+                checked(
+                    RegistryEntry(
+                        hostname=payload["hostname"],
+                        name=payload["name"],
+                        directory=payload.get("directory"),
+                        type=payload["type"],
+                        # Listed last if it isn't a time, rather than not at all.
+                        last_started=str(payload["last_started"]),
+                        detached=payload.get("detached") is True,
+                        isolated=payload.get("isolated") is True,
+                        flags=_read_flags(payload.get("flags")),
+                        forward_state=payload.get("forward_state"),
+                    )
                 )
             )
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if entry.directory is not None or is_forward(entry):
-            result.append(entry)
     return result
 
 

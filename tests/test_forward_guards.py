@@ -1,4 +1,4 @@
-"""Lookups that turn a directory into a Path must skip forwards."""
+"""Lookups that turn a directory into a Path must skip what has none."""
 
 import json
 from pathlib import Path
@@ -113,3 +113,28 @@ def test_plain_run_would_attach_is_false_for_a_forward(state) -> None:
     path.write_text(json.dumps(payload))
 
     assert cli_module._plain_run_would_attach("api") is False
+
+
+def test_a_project_remembered_without_a_folder_can_be_seen_and_forgotten(
+    state, tmp_path, monkeypatch
+) -> None:
+    # localghost writes none like it, but it has a page at the hub all the same.
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    project = tmp_path / "blog" / "app"
+    project.mkdir(parents=True)
+    (tmp_path / "blog" / ".git").mkdir()
+    monkeypatch.chdir(project)
+    registry.record("app", project, "vite")
+    path = state / "registry" / "app.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "directory": None}))
+
+    assert cli_module._entry_for_directory(registry.entries(), project) is None
+    assert cli_module._plain_run_would_attach("app") is False
+    assert runner.resolve_name(project) == "blog"
+    listed = CliRunner().invoke(cli, ["sessions"])
+    forgotten = CliRunner().invoke(cli, ["sessions", "forget", "--missing"])
+
+    assert "app.localhost" in listed.output
+    assert "(missing)" in listed.output
+    assert "Forgot 1 project(s): app" in forgotten.output
+    assert not path.exists()

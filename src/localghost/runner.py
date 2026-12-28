@@ -153,7 +153,7 @@ def resolve_name(cwd: Path) -> str:
         # this naming never strands an existing route as a duplicate.
         if named != cwd and not any(
             entry.name == value
-            and not registry.is_forward(entry)
+            and entry.directory is not None
             and Path(entry.directory) == cwd
             for entry in registry.entries()
         ):

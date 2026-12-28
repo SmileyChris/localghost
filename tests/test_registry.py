@@ -56,7 +56,7 @@ def _damage(entry, values):
     path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
 
 
-@pytest.mark.parametrize("damage", [{"name": 5}, {"directory": None}], ids=str)
+@pytest.mark.parametrize("damage", [{"name": 5}, {"directory": 5}], ids=str)
 def test_entries_skips_values_of_the_wrong_type(tmp_path, monkeypatch, damage):
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
     registry.record("bad", tmp_path, "vite")

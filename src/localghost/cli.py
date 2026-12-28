@@ -598,7 +598,7 @@ def _entry_for_directory(
     containing = [
         entry
         for entry in entries
-        if not registry.is_forward(entry)
+        if entry.directory is not None
         and cwd.is_relative_to(Path(entry.directory).resolve())
     ]
     return max(
@@ -1495,7 +1495,7 @@ def sessions_forget(name: str | None, forget_everything: bool, missing: bool) ->
             for entry in registry.entries()
             if entry.name not in running
             and not registry.is_forward(entry)
-            and not os.path.isdir(entry.directory)
+            and not os.path.isdir(entry.directory or "")
         )
         for gone_name in gone:
             registry.forget(gone_name)
@@ -3588,7 +3588,7 @@ def _plain_run_would_attach(project: str) -> bool:
     entry = next((item for item in registry.entries() if item.name == project), None)
     return (
         entry is not None
-        and not registry.is_forward(entry)
+        and entry.directory is not None
         and entry.flags == registry.RunFlags()
         and Path(entry.directory).resolve() == Path.cwd().resolve()
     )
