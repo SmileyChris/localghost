@@ -27,6 +27,8 @@ from .runner import (
     RunPlan,
     _claim_detach_key,
     _detach_key_pressed,
+    _Hangup,
+    _install_hangup_handler,
     _install_termination_handlers,
     _restore_termination_handlers,
     _TerminationSignal,
@@ -384,10 +386,12 @@ def _follow_log(
     """Attach to a process that only has a log to offer.
 
     That is a `run --detach` application or a forward's leader. Nothing can
-    be typed into it. Ctrl+C stops it, Ctrl+Z leaves it running. `on_poll`
-    runs each time the log has nothing new, once per idle poll.
+    be typed into it. Ctrl+C stops it; Ctrl+Z, or closing the terminal, leaves
+    it running. `on_poll` runs each time the log has nothing new, once per idle
+    poll.
     """
     old_handlers = _install_termination_handlers()
+    _install_hangup_handler(old_handlers)
     try:
         with _claim_detach_key() as key, open_log(session) as log:
             lines = log.read().splitlines(keepends=True)[-_TAIL_LINES:]
@@ -406,6 +410,8 @@ def _follow_log(
                     return Outcome(None)
                 if key is None:
                     time.sleep(_FOLLOW_SECONDS)
+    except _Hangup:
+        return Outcome(None)
     except _TerminationSignal as interrupted:
         stop_session(session)
         return Outcome(128 + interrupted.signum)

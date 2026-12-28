@@ -40,6 +40,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Stopping an application that ignores SIGTERM waits for it to go once it has
   been killed. It looked again at once, said "did not stop" of a process that
   was just leaving, and kept its session.
+- Closing the terminal that `localghost forward` was started from leaves the
+  forward detached, as Ctrl+Z does. It was still listed as running in that
+  terminal, and `localghost sessions restore` passed over it after a reboot.
 
 ## [4.10.0] - 2026-12-28
 

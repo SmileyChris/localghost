@@ -1302,6 +1302,21 @@ class _Hangup(Exception):
     """The terminal went away."""
 
 
+def _install_hangup_handler(old_handlers: dict[int, signal.Handlers]) -> None:
+    """Raise `_Hangup` when the terminal closes, to be undone with the others."""
+
+    def hang_up(signum: int, frame: object) -> None:
+        del signum, frame
+        # A closing terminal can hang up twice, from the kernel and the shell.
+        # Left to the default, the second would end this process before what it
+        # was attached to has been handed over, so it stays ignored from here on.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        old_handlers.pop(signal.SIGHUP, None)
+        raise _Hangup
+
+    old_handlers[signal.SIGHUP] = signal.signal(signal.SIGHUP, hang_up)
+
+
 def detach_key_available() -> bool:
     """Can this process read a key from the terminal it is in front of?"""
     try:
@@ -1377,18 +1392,8 @@ def attached_compose_up(
     would read the terminal this process is reading.
     """
     terminal = detach_key_available()
-
-    def hang_up(signum: int, frame: object) -> None:
-        del signum, frame
-        # A closing terminal can hang up twice, from the kernel and the shell.
-        # Left to the default, the second would end this process before the
-        # stack has been handed over, so it stays ignored from here on.
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        old_handlers.pop(signal.SIGHUP, None)
-        raise _Hangup
-
     old_handlers = _install_termination_handlers()
-    old_handlers[signal.SIGHUP] = signal.signal(signal.SIGHUP, hang_up)
+    _install_hangup_handler(old_handlers)
     child = None
     try:
         child = subprocess.Popen(

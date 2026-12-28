@@ -590,6 +590,28 @@ def test_follow_forward_marks_attached_then_detached(
     assert next(e for e in registry.entries() if e.name == "api").detached is True
 
 
+def test_follow_forward_marks_detached_when_the_terminal_closes(
+    terminal, forward_state, fake_bar, tmp_path, monkeypatch
+) -> None:
+    """The leader carries on, so its record must not go on naming a terminal:
+    only a detached forward is brought back after a reboot."""
+    from localghost import registry
+
+    session = _forward(tmp_path)
+    monkeypatch.setattr(
+        attach, "alive", lambda item: os.kill(os.getpid(), signal.SIGHUP) or True
+    )
+    previous = signal.getsignal(signal.SIGHUP)
+    try:
+        outcome = _follow(session)
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+    assert outcome.status is None
+    assert sessions.read(session.id).detached is True
+    assert next(e for e in registry.entries() if e.name == "api").detached is True
+
+
 def test_follow_forward_bar_tracks_route_changes(
     terminal, forward_state, fake_bar, tmp_path, monkeypatch
 ) -> None:
