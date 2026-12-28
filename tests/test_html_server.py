@@ -122,6 +122,16 @@ def test_dotfiles_and_dot_directories_are_not_served(server, path):
     assert get(port, path)[0].status == 404
 
 
+def test_a_page_in_a_directory_nobody_may_look_into_is_not_found(server):
+    root, port = server
+    (root / "inner").chmod(0)
+
+    try:
+        assert get(port, "/inner/index.html")[0].status == 404
+    finally:
+        (root / "inner").chmod(0o700)
+
+
 def test_snapshot_skips_dot_directories_and_node_modules(tmp_path):
     for directory in (".git", "node_modules", "pages"):
         (tmp_path / directory).mkdir()

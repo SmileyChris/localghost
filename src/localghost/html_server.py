@@ -152,14 +152,16 @@ class Handler(SimpleHTTPRequestHandler):
     def _html_file(self) -> Path | None:
         """The HTML file this request serves, leaving redirects and listings alone."""
         path = Path(self.translate_path(self.path))
-        if path.is_dir():
+        # os.path's checks, as before Python 3.14 Path's raise for a path in a
+        # directory nobody may look into.
+        if os.path.isdir(path):
             if not self.path.split("?", 1)[0].endswith("/"):
                 return None
             path = next(
-                (path / name for name in _INDEX_PAGES if (path / name).is_file()),
+                (path / name for name in _INDEX_PAGES if os.path.isfile(path / name)),
                 path / "index.html",
             )
-        if path.suffix.lower() in (".html", ".htm") and path.is_file():
+        if path.suffix.lower() in (".html", ".htm") and os.path.isfile(path):
             return path
         return None
 

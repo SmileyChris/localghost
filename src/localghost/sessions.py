@@ -632,7 +632,7 @@ def stop(session: Session) -> None:
         session = read(session.id) or session
     elif session.mode == "compose" and session.project:
         # Its containers carry all `down` needs, should its folder have gone.
-        folder = session.cwd if Path(session.cwd or "").is_dir() else "/"
+        folder = session.cwd if os.path.isdir(session.cwd or "") else "/"
         try:
             down = subprocess.run(
                 ["docker", "compose", "--project-name", session.project, "down"],

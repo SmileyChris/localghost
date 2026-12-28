@@ -707,7 +707,7 @@ def _check_restartable(entry: registry.RegistryEntry, name: str) -> None:
                 f"{COMMAND} forward {entry.name} PORT"
             )
         return
-    if not Path(entry.directory).is_dir():
+    if not os.path.isdir(entry.directory):
         raise click.ClickException(
             f"remembered directory '{entry.directory}' no longer exists; "
             f"forget it with: {COMMAND} sessions forget {entry.name}"
@@ -1082,7 +1082,9 @@ def _projects() -> list[dict[str, object]]:
         project["state"] = "running" if running else "stopped"
         project["directory_exists"] = (
             project["directory"] is not None
-            and Path(str(project["directory"])).is_dir()
+            # Path.is_dir() raises for one in a folder nobody may look into, before
+            # Python 3.14.
+            and os.path.isdir(str(project["directory"]))
         )
         project["session"] = latest.as_dict() if latest else None
         if latest:
@@ -1484,7 +1486,7 @@ def sessions_forget(name: str | None, forget_everything: bool, missing: bool) ->
             for entry in registry.entries()
             if entry.name not in running
             and not registry.is_forward(entry)
-            and not Path(entry.directory).is_dir()
+            and not os.path.isdir(entry.directory)
         )
         for gone_name in gone:
             registry.forget(gone_name)

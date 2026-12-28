@@ -58,6 +58,9 @@ uses [Semantic Versioning](https://semver.org/).
   `sessions` still list what they can.
 - A command that cannot use a file or folder says which one and why, instead of
   ending in a traceback.
+- `localghost status` and `sessions` list the other projects when one is in a
+  folder you may not look into. On Python 3.13 and older they ended in a
+  traceback, as `restart` and `sessions stop` did for that project.
 
 ## [4.10.0] - 2026-12-28
 

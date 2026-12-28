@@ -748,6 +748,24 @@ def test_sessions_list_flags_a_project_whose_directory_is_gone(tmp_path) -> None
     assert registry.entries(), "a missing directory is flagged, never forgotten"
 
 
+def test_sessions_list_outlives_a_directory_nobody_may_look_into(tmp_path) -> None:
+    closed = tmp_path / "closed"
+    (closed / "shop").mkdir(parents=True)
+    registry.record("demo", tmp_path, "django")
+    registry.record("shop", closed / "shop", "vite")
+    closed.chmod(0)
+
+    listed = CliRunner().invoke(cli, ["sessions"])
+    restarted = CliRunner().invoke(cli, ["restart", "shop"])
+
+    closed.chmod(0o700)
+    assert listed.exit_code == 0, listed.output
+    assert "demo.localhost" in listed.output
+    assert "shop.localhost" in listed.output
+    assert restarted.exit_code == 1
+    assert "localghost sessions forget shop" in restarted.output
+
+
 def test_sessions_forget_removes_the_entry_and_stopped_records(tmp_path) -> None:
     registry.record("demo", tmp_path, "django")
     _session(tmp_path, pid=None)
