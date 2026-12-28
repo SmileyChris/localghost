@@ -354,7 +354,7 @@ def build_plan(
                 wanted_port, app_port, name=public_name, root=project_root
             )
         selected_command = tuple(
-            part.format(port=app_port) for part in selected_command
+            part.replace("{port}", str(app_port)) for part in selected_command
         )
     # Isolated, the host side is only ever reached through the hub, so it
     # takes a port from the ephemeral range rather than one a dev server

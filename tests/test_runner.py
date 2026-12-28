@@ -287,6 +287,20 @@ def test_custom_plan_interpolates_configured_port_placeholder(monkeypatch, tmp_p
     assert plan.command == ("server", "--port", "8123", "{}")
 
 
+def test_detected_command_keeps_the_braces_in_a_project_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(ports, "port_available", lambda _: True)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    project = tmp_path / "sh{op}"
+    python = project / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.touch(mode=0o755)
+    (project / "manage.py").touch()
+
+    plan = runner.build_plan(project, "shop", None, 8123, ())
+
+    assert plan.command == (str(python), "manage.py", "runserver", "0.0.0.0:8123")
+
+
 def test_port_selection(monkeypatch):
     monkeypatch.setattr(ports, "port_available", lambda port: port == 8002)
     assert ports.select_port(8000, False) == 8002

@@ -17,6 +17,8 @@ uses [Semantic Versioning](https://semver.org/).
   too, where they said that the gateway keeps retrying.
 - Resizing the terminal during a run no longer freezes or crashes it, which was
   most likely when dragging the window's edge while the application was printing.
+- `run` works in a folder with braces in its path, where it ended in a traceback
+  for a Django project with a virtualenv.
 
 ## [4.10.0] - 2026-12-28
 
