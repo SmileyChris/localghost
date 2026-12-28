@@ -1535,9 +1535,9 @@ def trust_install() -> None:
     title()
     was_configured = _https_configured()
     was_running = proxy_is_running()
+    tailnet = _tailscale_state_or_fail()
     info("Preparing HTTPS trust…")
     _enable_https()
-    tailnet = load_tailscale_state()
     if tailnet is not None and tailnet.https:
         # An unreachable gateway must not strand the localhost half of trust
         # or skip the hub reconcile below.
@@ -1631,7 +1631,7 @@ def _trust_status() -> None:
             ("Fingerprint", certificate.fingerprint),
             ("Managed stores", "system,nss; Zen profiles when present"),
         ]
-    tailnet = load_tailscale_state()
+    tailnet = _tailscale_state_or_fail()
     if tailnet is not None and not tailnet.https:
         rows.append((f"Tailnet .{tailnet.suffix}", "HTTP only (public DNS name)"))
     elif tailnet is not None:
@@ -1668,12 +1668,17 @@ def _explicit_tailnet_row(tailnet: str) -> list[tuple[str, str]]:
     return [] if tailnet == "-" else [("Tailnet", tailnet)]
 
 
-def _tailscale_status() -> None:
-    title()
+def _tailscale_state_or_fail() -> TailscaleState | None:
+    """The saved tailnet state, for a command that can't go on without it."""
     try:
-        state = load_tailscale_state()
+        return load_tailscale_state()
     except TailscaleError as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+def _tailscale_status() -> None:
+    title()
+    state = _tailscale_state_or_fail()
     if state is None:
         details([("Tailnet sharing", "off")])
         return
@@ -1828,7 +1833,7 @@ def tailscale_share(
     detected, moves the routes to it, keeping the same gateway device.
     """
     title()
-    current = load_tailscale_state()
+    current = _tailscale_state_or_fail()
     if current is not None:
         _switch_tailnet_suffix(current, suffix, takeover, client_id, client_secret)
         return
@@ -2109,10 +2114,7 @@ def tailscale_unshare(
     no setup; --forget-credential removes it.
     """
     title()
-    try:
-        state = load_tailscale_state()
-    except TailscaleError as exc:
-        raise click.ClickException(str(exc)) from exc
+    state = _tailscale_state_or_fail()
     if state is None:
         if forget_credential:
             _forget_tailscale_credential()
@@ -2205,7 +2207,7 @@ def tailscale_trust(target: str | None, fingerprint: str | None) -> None:
     tailnet is trusted, or on a hosting machine its own.
     """
     title()
-    state = load_tailscale_state()
+    state = _tailscale_state_or_fail()
     if state is not None and target in (None, state.suffix):
         if not state.https:
             raise click.ClickException(

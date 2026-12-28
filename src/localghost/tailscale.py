@@ -23,6 +23,7 @@ from typing import Any
 import keyring
 from keyring.errors import KeyringError
 
+from .feedback import COMMAND
 from .paths import state_directory
 
 API_ROOT = "https://api.tailscale.com/api/v2"
@@ -95,8 +96,15 @@ def load_state() -> TailscaleState | None:
             tag=value.get("tag", "tag:localghost"),
             node=value.get("node"),
         )
+    except OSError as exc:
+        raise TailscaleError(
+            f"could not read the saved Tailscale state in {path}: {exc.strerror}"
+        ) from exc
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise TailscaleError(f"invalid saved Tailscale state in {path}: {exc}") from exc
+        raise TailscaleError(
+            f"invalid saved Tailscale state in {path}: {exc}; remove that file, "
+            f"then run `{COMMAND} tailscale share` to share again"
+        ) from exc
 
 
 # Every name an application is served at, for its own settings to read.

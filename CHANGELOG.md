@@ -22,6 +22,9 @@ uses [Semantic Versioning](https://semver.org/).
   refused to start the bridge.
 - `tailscale share` and `unshare` say so when the Tailscale API hangs up part way.
   They ended in a traceback, which could leave the hub half shared.
+- Every command explains a broken `tailscale.json` and what to do about it.
+  `trust install`, `trust status`, `tailscale share` and `tailscale trust` ended
+  in a traceback, the first of them after it had installed the root.
 
 ## [4.10.0] - 2026-12-28
 

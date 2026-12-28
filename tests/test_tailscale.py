@@ -57,8 +57,48 @@ def test_state_round_trip_is_private(monkeypatch, tmp_path) -> None:
 def test_invalid_saved_state_is_actionable(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
     (tmp_path / "tailscale.json").write_text("{}")
-    with pytest.raises(TailscaleError, match="invalid saved"):
+    with pytest.raises(TailscaleError, match="invalid saved .* remove that file"):
         load_state()
+
+
+def test_saved_state_nobody_may_read_is_reported(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    (tmp_path / "tailscale.json").write_text("{}")
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    with pytest.raises(TailscaleError, match="could not read .* Permission denied"):
+        load_state()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["trust", "install"],
+        ["trust", "status"],
+        ["tailscale", "share", "--suffix", "mine"],
+        ["tailscale", "trust"],
+        ["tailscale", "status"],
+        ["tailscale", "unshare"],
+    ],
+    ids=" ".join,
+)
+def test_commands_report_broken_saved_state(monkeypatch, tmp_path, command) -> None:
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    (tmp_path / "rootCA.pem").write_bytes(CERTIFICATE_PEM)
+    (tmp_path / "tailscale.json").write_text("nope")
+    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: False)
+    monkeypatch.setattr(
+        cli_module, "_enable_https", lambda: pytest.fail("trust was changed first")
+    )
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "Error: invalid saved Tailscale state" in result.output
 
 
 def test_absent_state_and_remove_are_idempotent(monkeypatch, tmp_path) -> None:
