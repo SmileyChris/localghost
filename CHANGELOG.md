@@ -52,6 +52,12 @@ uses [Semantic Versioning](https://semver.org/).
   traceback, and `localghost save --local` only adds its line to `.gitignore`. It
   wrote the whole file again, with its line endings changed, and failed if that
   was not UTF-8.
+- A state folder that cannot be written, because it is read-only or the disk is
+  full, no longer ends or freezes an application started with `localghost run`:
+  detaching ended it, and a full disk stopped its output. `localghost status` and
+  `sessions` still list what they can.
+- A command that cannot use a file or folder says which one and why, instead of
+  ending in a traceback.
 
 ## [4.10.0] - 2026-12-28
 

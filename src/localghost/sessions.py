@@ -523,8 +523,12 @@ def open_log(session: Session) -> BinaryIO:
 
 
 def mark_detached(session_id: str, detached: bool) -> None:
-    """Note whether a terminal is attached; a stopped record stays gone."""
-    update(session_id, detached=detached)
+    """Note whether a terminal is attached; a stopped record stays gone.
+
+    Best-effort: leaving a run must not end it because this went unsaid.
+    """
+    with suppress(OSError):
+        update(session_id, detached=detached)
 
 
 def mark_ended(session_id: str, *, terminated: bool = False) -> None:
@@ -690,7 +694,17 @@ def reap(starting: str | None = None) -> int:
 
     The first time after a reboot, this also says what it took down, except
     `starting`, which is on its way back already.
+
+    Best-effort: a command that only looks must not fail for want of this.
     """
+    try:
+        return _reap(starting)
+    except OSError as exc:
+        warning("Could not update session records", [str(exc)])
+        return 0
+
+
+def _reap(starting: str | None) -> int:
     _note_reboot(starting)
     # ponytail: runs only when the CLI is used, so the record keeps saying
     # running and the idle bridge stays until then. A bridge made before the

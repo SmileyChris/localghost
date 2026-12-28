@@ -180,8 +180,7 @@ class _Server:
             # Nothing else can read the application's output or a client's keys,
             # so a run that lost this thread would hang with nobody told. Its
             # stderr is the pseudo-terminal this thread was reading.
-            self._log.write(traceback.format_exc().encode())
-            self._log.flush()
+            self._write_log(traceback.format_exc().encode())
             os.kill(os.getpid(), signal.SIGTERM)
 
     def _loop(self) -> None:
@@ -218,12 +217,15 @@ class _Server:
             self._send(client, frame(OUTPUT, data))
 
     def _write_log(self, data: bytes) -> None:
-        self._log.write(data)
-        self._log.flush()
-        if self._log.tell() > _LOG_LIMIT:
-            self._log.close()
-            rotate_log(self._log_path)
-            self._log = self._log_path.open("ab")
+        # A full disk may cost the log, but not this thread: the application
+        # would block once nothing read its output.
+        with contextlib.suppress(OSError):
+            self._log.write(data)
+            self._log.flush()
+            if self._log.tell() > _LOG_LIMIT:
+                rotate_log(self._log_path)
+                full, self._log = self._log, self._log_path.open("ab")
+                full.close()
 
     def _accept(self) -> None:
         connection, _ = self._listener.accept()

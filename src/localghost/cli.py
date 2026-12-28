@@ -231,7 +231,21 @@ class ResolvedApplication:
     tailnet: bool | None = None
 
 
+class _Cli(click.Group):
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except BrokenPipeError:
+            # Whatever read the output has gone; Click ends quietly by itself.
+            raise
+        except OSError as exc:
+            # A file or folder that could not be used: this names it and says why,
+            # which a traceback would only bury.
+            raise click.ClickException(str(exc)) from exc
+
+
 @click.group(
+    cls=_Cli,
     invoke_without_command=True,
     epilog=f"AI agents: run '{COMMAND} guide' first.",
 )
@@ -1403,8 +1417,8 @@ def sessions_stop(names: tuple[str, ...], stop_all: bool) -> None:
         # One stubborn process must not strand the sessions after it.
         try:
             stop_session(session)
-        except click.ClickException as exc:
-            failures.append(exc.message)
+        except (click.ClickException, OSError) as exc:
+            failures.append(str(exc))
         else:
             stopped += 1
     if stopped:

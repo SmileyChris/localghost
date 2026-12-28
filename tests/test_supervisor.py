@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import coverage
 import pytest
@@ -616,6 +617,48 @@ def test_the_log_rotates_at_its_limit(server, tmp_path, monkeypatch) -> None:
 
     assert (tmp_path / "demo.log.1").read_bytes() == b"first"
     assert (tmp_path / "demo.log").read_bytes() == b"x"
+
+
+def _full(*_args) -> None:
+    raise OSError(28, "No space left on device")
+
+
+def test_a_full_disk_costs_the_log_and_not_the_run(server, monkeypatch) -> None:
+    """The write failed in the only thread that reads the application's output,
+    so the application froze once the terminal's buffer was full."""
+    monkeypatch.setattr(server, "_log", SimpleNamespace(write=_full))
+
+    server._write_log(b"lost")
+
+
+def test_a_log_that_cannot_be_rotated_is_still_written(
+    server, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(supervisor, "_LOG_LIMIT", 4)
+    monkeypatch.setattr(supervisor, "rotate_log", _full)
+
+    server._write_log(b"first")
+    server._write_log(b" second")
+
+    assert (tmp_path / "demo.log").read_bytes() == b"first second"
+
+
+def test_leaving_outlives_a_record_that_cannot_be_written(
+    server, tmp_path, monkeypatch
+) -> None:
+    """Failing to note that nobody was attached ended the run just left."""
+    session = sessions.create(
+        mode="host", name="demo", port=1, cwd=tmp_path, command=(), log=None,
+        pid=1, detached=False,
+    )  # fmt: skip
+    server._session_id = session.id
+    theirs, client = _client_of(server)
+    monkeypatch.setattr(sessions, "_write", _full)
+
+    server._drop(client)
+
+    assert client.connection not in server._clients
+    theirs.close()
 
 
 def test_a_client_too_far_behind_is_dropped_not_waited_for(

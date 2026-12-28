@@ -71,6 +71,51 @@ def test_json_leaves_out_the_bridge_definition(tmp_path, monkeypatch, command) -
     assert '"session": {' in result.output
 
 
+def _unwritable(session: Session) -> Path:
+    """Stands in for a folder without write permission, which root ignores."""
+    lock = session_store.state_dir() / f"{session.id}.lock"
+    lock.mkdir()
+    return lock
+
+
+@pytest.mark.parametrize("command", [["sessions", "list"], ["status"]])
+def test_listing_outlives_records_that_cannot_be_written(
+    tmp_path, monkeypatch, command
+) -> None:
+    monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
+    monkeypatch.setattr(session_store.processes, "boot_id", lambda: "this boot")
+    registry.record("demo", tmp_path, "django")
+    lock = _unwritable(_session(tmp_path, pid=None))
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    assert "demo" in result.stdout
+    assert f"Could not update session records: [Errno 21] Is a directory: '{lock}'" in (
+        result.stderr
+    )
+
+
+def test_a_command_names_the_state_file_it_could_not_write(tmp_path) -> None:
+    lock = _unwritable(_session(tmp_path, pid=None))
+
+    result = CliRunner().invoke(cli, ["sessions", "stop", "demo"])
+
+    assert result.exit_code == 1
+    assert f"Error: [Errno 21] Is a directory: '{lock}'" in result.output
+
+
+def test_stopping_all_carries_on_past_a_record_it_cannot_remove(tmp_path) -> None:
+    lock = _unwritable(_session(tmp_path, pid=None))
+    _session(tmp_path, name="other", pid=None)
+
+    result = CliRunner().invoke(cli, ["sessions", "stop", "--all"])
+
+    assert result.exit_code == 1
+    assert str(lock) in result.output
+    assert [item.name for item in sessions()] == ["demo"]
+
+
 def test_sessions_list_json_is_machine_readable(tmp_path) -> None:
     session = _session(tmp_path, pid=os.getpid())
 
