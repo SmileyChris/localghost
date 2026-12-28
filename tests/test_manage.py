@@ -681,6 +681,28 @@ def test_run_refuses_a_name_served_from_another_directory(
     assert "--name" in result.output
 
 
+@pytest.mark.parametrize(
+    "command, said",
+    [
+        (["run"], "demo.localhost is already served from None"),
+        (["restart", "demo"], "remembered directory 'None' no longer exists"),
+    ],
+    ids=str,
+)
+def test_a_run_with_no_folder_on_record_is_still_known(
+    host_plan, monkeypatch, command, said
+) -> None:
+    # localghost writes none like it, but the application may well be running.
+    _session(host_plan.project_root, pid=os.getpid(), cwd=None)
+    monkeypatch.chdir(host_plan.project_root)
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 1
+    assert said in result.output
+    assert [item.name for item in sessions()] == ["demo"]
+
+
 def test_sessions_list_joins_projects_with_their_sessions(tmp_path) -> None:
     registry.record("demo", tmp_path / "demo", "django", detached=True)
     registry.record("shop", tmp_path / "shop", "vite")

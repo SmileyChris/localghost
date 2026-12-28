@@ -229,7 +229,7 @@ def test_unreadable_session_metadata_is_reported_not_silently_dropped(
 
 @pytest.mark.parametrize(
     "damage",
-    [{"pid": "8000"}, {"name": None}, {"cwd": None}, {"log": 5}],
+    [{"pid": "8000"}, {"name": None}, {"cwd": 5}, {"log": 5}],
     ids=str,
 )
 def test_a_record_with_a_value_of_the_wrong_type_is_reported(

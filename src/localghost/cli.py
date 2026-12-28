@@ -716,7 +716,7 @@ def _check_restartable(entry: registry.RegistryEntry, name: str) -> None:
                 f"{COMMAND} forward {entry.name} PORT"
             )
         return
-    if not os.path.isdir(entry.directory):
+    if not os.path.isdir(entry.directory or ""):
         raise click.ClickException(
             f"remembered directory '{entry.directory}' no longer exists; "
             f"forget it with: {COMMAND} sessions forget {entry.name}"
@@ -2586,8 +2586,7 @@ def _live_host_session_in(directory: Path) -> Session | None:
             item
             for item in sessions()
             if item.mode == "host"
-            and item.cwd is not None
-            and Path(item.cwd).resolve() == directory.resolve()
+            and _runs_from(item, directory)
             and session_alive(item)
         ),
         None,
@@ -3027,13 +3026,20 @@ def _finish_attached(name: str, outcome: Outcome) -> None:
         raise click.exceptions.Exit(outcome.status)
 
 
+def _runs_from(session: Session, directory: Path) -> bool:
+    """Whether a session is of the project in `directory`; a damaged one can't say."""
+    return (
+        session.cwd is not None and Path(session.cwd).resolve() == directory.resolve()
+    )
+
+
 def _warn_if_still_shared(name: str, directory: Path) -> None:
     """Say when the running copy predates being kept off the tailnet."""
     session = live_session(name)
     if (
         session is not None
         and session.mode != "forward"
-        and Path(session.cwd).resolve() == directory.resolve()
+        and _runs_from(session, directory)
         and session_records.on_tailnet(session)
     ):
         warning(
@@ -3061,7 +3067,7 @@ def _already_serving(
             f"{name}.localhost is forwarded to port {session.port}; stop it "
             f"with: {COMMAND} sessions stop {name}"
         )
-    if Path(session.cwd).resolve() != directory.resolve():
+    if not _runs_from(session, directory):
         raise click.ClickException(
             f"{name}.localhost is already served from {session.cwd}; run this "
             "copy under another name with --name, or stop that one with: "
@@ -3093,7 +3099,7 @@ def _partly_running(
         session is not None
         and session.mode == "compose"
         and session.detached
-        and Path(session.cwd).resolve() == directory.resolve()
+        and _runs_from(session, directory)
     ):
         if tuple(session.routed) != routed:
             session_records.update(session.id, routed=routed)

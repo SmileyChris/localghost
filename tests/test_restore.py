@@ -280,7 +280,7 @@ def started(monkeypatch) -> dict:
         store.clean(name)
         store.create(
             mode="forward" if registry.is_forward(entry) else entry.type,
-            name=name, port=8000, cwd=entry.directory, command=(), log=None,
+            name=name, port=8000, cwd=None, command=(), log=None,
             pid=calls.get("pid", os.getpid()),
         )  # fmt: skip
         return CompletedProcess(command, 0, "")

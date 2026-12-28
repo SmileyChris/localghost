@@ -146,12 +146,7 @@ def _load(path: Path) -> Session:
 
 def _session(payload: dict[str, object]) -> Session:
     # A later version may have added fields; the rest of its record still holds.
-    session = checked(
-        Session(**{key: payload[key] for key in payload if key in _KNOWN})
-    )
-    if session.cwd is None and session.mode != "forward":
-        raise TypeError("cwd can't be null")
-    return session
+    return checked(Session(**{key: payload[key] for key in payload if key in _KNOWN}))
 
 
 _KNOWN = _FIELDS | {"id"}
