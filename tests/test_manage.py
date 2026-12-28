@@ -451,6 +451,32 @@ def test_sessions_logs_follow_tails_until_the_session_exits(
     assert result.output == "first line\nsecond line\n"
 
 
+def test_sessions_logs_follow_waits_for_the_rest_of_a_character(
+    tmp_path, monkeypatch
+) -> None:
+    """Each poll used to be decoded by itself, so a character written in two
+    pieces came out as replacement marks."""
+    log = tmp_path / "demo.log"
+    log.write_bytes(b"caf\xc3")
+    session = _session(tmp_path, log=log)
+    pieces = [b"\xa9 \xf0\x9f", b"\x98\x80 done\n"]
+
+    def alive(_session):
+        if not pieces:
+            return False
+        with log.open("ab") as handle:
+            handle.write(pieces.pop(0))
+        return True
+
+    monkeypatch.setattr("localghost.cli.session_alive", alive)
+    monkeypatch.setattr("localghost.cli.time.sleep", lambda _seconds: None)
+
+    result = CliRunner().invoke(cli, ["sessions", "logs", session.id, "--follow"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == "café 😀 done\n"
+
+
 def test_find_prefers_an_exact_id_then_the_running_record(tmp_path) -> None:
     stale = _session(tmp_path, pid=None)
     live = _session(tmp_path, pid=os.getpid())

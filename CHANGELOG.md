@@ -33,6 +33,8 @@ uses [Semantic Versioning](https://semver.org/).
   file it wrote, and with it the meaning: `y: 0755` became `true: 0o755`.
 - `localghost save --extend` explains an override it cannot read, such as one
   with an unquoted `2024-13-01`, instead of ending in a traceback.
+- `localghost sessions logs --follow` waits for the rest of a character that is
+  only half written, so accents and emoji no longer turn into replacement marks.
 
 ## [4.10.0] - 2026-12-28
 

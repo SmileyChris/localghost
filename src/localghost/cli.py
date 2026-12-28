@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import difflib
 import importlib.metadata
 import importlib.resources as resources
@@ -1302,14 +1303,17 @@ def sessions_logs(target: str, follow: bool) -> None:
     if not log.exists():
         click.echo(f"{session.name} has no log yet.")
         return
-    with log.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-        click.echo(_readable_log(handle.read()), nl=False)
+    # Each read ends where the log does so far, which can be inside a character.
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    with log.open("rb") as handle:
+        text = decoder.decode(handle.read(), final=not follow)
+        click.echo(_readable_log(text), nl=False)
         if not follow:
             return
         while True:
             line = handle.readline()
             if line:
-                click.echo(_readable_log(line), nl=False)
+                click.echo(_readable_log(decoder.decode(line)), nl=False)
                 continue
             if not session_alive(session):
                 return
