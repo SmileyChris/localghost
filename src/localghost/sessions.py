@@ -30,6 +30,7 @@ from .feedback import COMMAND, info, warning
 from .paths import state_directory
 
 _STOP_GRACE_SECONDS = 10
+_KILL_SECONDS = 5
 
 # The route a forward's leader records as it exits because it was asked to
 # stop, which is how a following terminal tells a stop from a crash.
@@ -573,6 +574,12 @@ def socket_path_for(name: str) -> str:
     return str(directory / f"{name[:32]}-{uuid.uuid4().hex[:8]}.sock")
 
 
+def _wait_for_exit(session: Session, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while alive(session) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def stop(session: Session) -> None:
     if session.mode != "compose" and alive(session) and not _signallable(session):
         raise click.ClickException(
@@ -587,12 +594,12 @@ def stop(session: Session) -> None:
         kill = os.killpg if session.detached and not session.socket else os.kill
         with suppress(ProcessLookupError, PermissionError):
             kill(session.pid, signal.SIGTERM)
-        deadline = time.monotonic() + _STOP_GRACE_SECONDS
-        while alive(session) and time.monotonic() < deadline:
-            time.sleep(0.05)
+        _wait_for_exit(session, _STOP_GRACE_SECONDS)
         if _signallable(session):
             with suppress(ProcessLookupError, PermissionError):
                 kill(session.pid, signal.SIGKILL)
+            # Even a killed process takes a moment to go.
+            _wait_for_exit(session, _KILL_SECONDS)
         if alive(session):
             # Removing the record here would orphan the process: nothing else
             # remembers its pid, bridge, or log.
@@ -606,12 +613,11 @@ def stop(session: Session) -> None:
         # leader closes its relay and bridge on SIGTERM.
         with suppress(ProcessLookupError, PermissionError):
             os.kill(session.pid, signal.SIGTERM)
-        deadline = time.monotonic() + _STOP_GRACE_SECONDS
-        while alive(session) and time.monotonic() < deadline:
-            time.sleep(0.05)
+        _wait_for_exit(session, _STOP_GRACE_SECONDS)
         if _signallable(session):
             with suppress(ProcessLookupError, PermissionError):
                 os.kill(session.pid, signal.SIGKILL)
+            _wait_for_exit(session, _KILL_SECONDS)
         if alive(session):
             raise click.ClickException(
                 f"session {session.id} did not stop; process {session.pid} "

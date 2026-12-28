@@ -37,6 +37,9 @@ uses [Semantic Versioning](https://semver.org/).
   only half written, so accents and emoji no longer turn into replacement marks.
 - `localghost sessions logs` and `sessions attach` say so when a log is missing
   or cannot be read, instead of ending in a traceback.
+- Stopping an application that ignores SIGTERM waits for it to go once it has
+  been killed. It looked again at once, said "did not stop" of a process that
+  was just leaving, and kept its session.
 
 ## [4.10.0] - 2026-12-28
 

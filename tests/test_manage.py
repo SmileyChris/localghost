@@ -427,6 +427,30 @@ def test_stop_escalates_to_sigkill_when_sigterm_is_ignored(
     assert sessions() == []
 
 
+@pytest.mark.parametrize("mode", ["host", "forward"])
+def test_stop_waits_for_a_killed_process_to_go(tmp_path, monkeypatch, mode) -> None:
+    """`stop` used to look again right after SIGKILL and say of a process on
+    its way out that it did not stop."""
+    session = _session(tmp_path, mode=mode, pid=4321)
+    signals = []
+    going = iter([True, True, True])
+    clock = iter(range(1000))
+    monkeypatch.setattr(
+        session_store, "alive", lambda item: len(signals) < 2 or next(going, False)
+    )
+    for kill in ("kill", "killpg"):
+        monkeypatch.setattr(
+            session_store.os, kill, lambda pid, signum: signals.append(signum)
+        )
+    monkeypatch.setattr(session_store.time, "monotonic", lambda: float(next(clock)))
+    monkeypatch.setattr(session_store.time, "sleep", lambda seconds: None)
+
+    stop(session)
+
+    assert len(signals) == 2
+    assert sessions() == []
+
+
 def test_stop_ignores_a_process_that_disappeared(tmp_path, monkeypatch) -> None:
     session = _session(tmp_path, pid=4321)
     monkeypatch.setattr(session_store, "alive", lambda item: True)
