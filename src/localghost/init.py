@@ -17,7 +17,11 @@ import sys
 
 
 def main(command: list[str]) -> int:
-    child = subprocess.Popen(command)
+    try:
+        child = subprocess.Popen(command)
+    except OSError as exc:
+        print(f"localghost: cannot start the application: {exc}", flush=True)
+        return 1
     # A handler rather than SIG_IGN: the group signal is meant for the
     # child, and an ignored disposition would be inherited by anything
     # this process went on to exec.

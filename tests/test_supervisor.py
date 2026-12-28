@@ -6,6 +6,7 @@ import os
 import select
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -775,6 +776,25 @@ def test_main_reads_its_spec_from_stdin(monkeypatch) -> None:
 
     assert supervisor.main() == 4
     assert served == [{"plan": {}}]
+
+
+def test_a_socket_it_cannot_make_is_said_in_a_line(tmp_path) -> None:
+    path = tmp_path / ("deep" * 30) / "demo.sock"
+    spec = supervisor.spec_for(
+        _plan(tmp_path), session_id="1", cwd=tmp_path, socket_path=str(path),
+        log=tmp_path / "log", rows=24, cols=80,
+    )  # fmt: skip
+
+    result = subprocess.run(
+        [sys.executable, "-m", "localghost.supervisor"],
+        input=json.dumps(spec), capture_output=True, text=True,
+    )  # fmt: skip
+
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert result.stdout == (
+        f"localghost: could not listen on {path}: AF_UNIX path too long\n"
+    )
 
 
 def test_an_unreadable_record_is_left_alone(tmp_path) -> None:

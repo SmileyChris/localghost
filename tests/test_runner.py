@@ -2462,6 +2462,15 @@ def test_isolation_init_reports_the_command_status():
     assert init.main(["sh", "-c", "kill -TERM $$"]) == 128 + signal.SIGTERM
 
 
+def test_isolation_init_says_that_there_is_no_such_command(capsys):
+    from localghost import init
+
+    assert init.main(["nothing-here"]) == 1
+    said = capsys.readouterr().out
+    assert said.startswith("localghost: cannot start the application: ")
+    assert "'nothing-here'" in said
+
+
 def test_custom_command_taking_port_walks_past_a_busy_one(monkeypatch, tmp_path):
     monkeypatch.setattr(ports, "port_available", lambda port: port != 8000)
     monkeypatch.setattr(ports, "holder", lambda port: None)

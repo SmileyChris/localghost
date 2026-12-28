@@ -38,7 +38,11 @@ _WRONG_PORT_NOTE = 10.0
 def main(argv: list[str]) -> int:
     port, isolated, run_type = int(argv[0]), argv[1] == "isolated", argv[2]
     command = argv[3:]
-    child = subprocess.Popen(command)
+    try:
+        child = subprocess.Popen(command)
+    except OSError as exc:
+        print(f"localghost: cannot start the application: {exc}", flush=True)
+        return 1
     # The group signal is meant for the application; this only outlives it
     # long enough to report its status.
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

@@ -353,7 +353,12 @@ def serve(spec: dict[str, object]) -> int:
     _set_size(master, spec["rows"], spec["cols"])
     listener = socket.socket(socket.AF_UNIX)
     socket_path = Path(spec["socket"])
-    listener.bind(str(socket_path))
+    try:
+        listener.bind(str(socket_path))
+    except OSError as exc:
+        # Its output is still the log, which the terminal shows if this ends.
+        print(f"localghost: could not listen on {socket_path}: {exc}", flush=True)
+        return 1
     os.chmod(socket_path, 0o600)
     listener.listen()
     server = _Server(

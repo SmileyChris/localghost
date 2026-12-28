@@ -65,6 +65,9 @@ uses [Semantic Versioning](https://semver.org/).
   ends commands in a traceback. localghost does without the value, or names the
   session record or `tailscale.json` that is no use to it. `sessions stop` never
   signals a process number below 2, which would reach everything you run.
+- `localghost run` says in one line that a command isn't there with `--detach` or
+  `--isolate` too, and that the path of its socket is longer than the system
+  allows. Each put a traceback in the log or on the terminal.
 
 ## [4.10.0] - 2026-12-28
 

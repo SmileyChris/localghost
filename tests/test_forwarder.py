@@ -252,6 +252,15 @@ def test_detached_leader_relays_a_loopback_application(monkeypatch):
     assert relayed == [(ports.Listener("127.0.0.1", 8001), "172.17.0.1", 8001)]
 
 
+def test_detached_leader_says_that_there_is_no_such_command(capsys):
+    from localghost import detached
+
+    assert detached.main(["8001", "shared", "custom", "nothing-here"]) == 1
+    said = capsys.readouterr().out
+    assert said.startswith("localghost: cannot start the application: ")
+    assert "'nothing-here'" in said
+
+
 @pytest.fixture
 def leader(monkeypatch):
     """Run the detached leader against made-up listeners, quickly.
