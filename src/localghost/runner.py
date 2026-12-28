@@ -1644,7 +1644,12 @@ def _require_path(path: Path, description: str) -> None:
 def _dotenv_name(path: Path) -> str | None:
     if not path.is_file():
         return None
-    for line in path.read_text(encoding="utf-8").splitlines():
+    try:
+        # Compose takes the name from a file in another encoding too.
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise click.ClickException(f"could not read {path}: {exc}") from exc
+    for line in text.splitlines():
         if line.lstrip().startswith("#"):
             continue
         key, separator, value = line.partition("=")

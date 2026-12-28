@@ -111,6 +111,7 @@ from .runner import (
     RUN_TYPES,
     RunPlan,
     _compose_file,
+    _dotenv_name,
     attached_compose_up,
     build_plan,
     detach_key_available,
@@ -5098,12 +5099,9 @@ def _local_project_name(root: Path | None = None) -> str:
         return project_name
 
     root = root or Path.cwd()
-    dotenv = root / ".env"
-    if dotenv.is_file():
-        for line in dotenv.read_text(encoding="utf-8").splitlines():
-            match = re.match(r"\s*COMPOSE_PROJECT_NAME\s*=\s*(.*?)\s*$", line)
-            if match:
-                return match.group(1).strip("'\"")
+    declared = _dotenv_name(root / ".env")
+    if declared is not None:
+        return declared
 
     normalized = re.sub(r"[^a-z0-9_-]+", "", root.name.lower())
     return normalized.lstrip("-_")

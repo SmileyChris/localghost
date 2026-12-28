@@ -2800,6 +2800,18 @@ def test_compose_run_says_when_docker_compose_would_use_another_project(
     assert (f"add -p {expected}" in result.stderr) is noted
 
 
+def test_compose_run_reads_a_dotenv_that_is_not_utf8(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    (tmp_path / "compose.yaml").write_text("services: {}\n")
+    (tmp_path / ".env").write_bytes(b"A=caf\xe9\nCOMPOSE_PROJECT_NAME=declared\n")
+    install_compose(monkeypatch, routed_compose_model(project="declared"))
+
+    result = CliRunner().invoke(cli, ["run", "-C", str(tmp_path), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "//declared.localhost" in result.output
+
+
 @pytest.mark.parametrize("name", ["localghost", "traefik"])
 def test_compose_run_refuses_only_the_hubs_own_project(
     monkeypatch, tmp_path, name

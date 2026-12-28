@@ -721,6 +721,26 @@ def test_detected_plan_and_small_helpers(monkeypatch, tmp_path):
     assert ports.port_available(0)
 
 
+def test_dotenv_name_reads_past_text_that_is_not_utf8(tmp_path):
+    """Compose takes the name from such a file, so an old comment in it is no
+    reason not to run."""
+    (tmp_path / ".env").write_bytes(b"# d\xe9j\xe0 vu\nCOMPOSE_PROJECT_NAME=fine\n")
+
+    assert runner._dotenv_name(tmp_path / ".env") == "fine"
+
+
+def test_a_dotenv_nobody_may_read_is_named(monkeypatch, tmp_path):
+    (tmp_path / ".env").touch()
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+
+    with pytest.raises(click.ClickException, match=r"could not read .*\.env.*denied"):
+        runner._dotenv_name(tmp_path / ".env")
+
+
 def test_package_manager_and_compose_failures(monkeypatch, tmp_path):
     with pytest.raises(click.ClickException, match="unsupported"):
         runner.package_manager(tmp_path, {"packageManager": "madeup@1"})
