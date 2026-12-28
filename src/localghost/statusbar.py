@@ -217,6 +217,16 @@ def tcp_probe(
 _GATEWAY_STATUSES = frozenset({502, 503, 504})
 
 
+class _ProxyElsewhere(urllib.request.ProxyHandler):
+    """Keeps this machine's URLs from a proxy, which would look on its own machine."""
+
+    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str) -> object:
+        host = req.host.partition(":")[0]
+        if host == "127.0.0.1" or host.rpartition(".")[2] == "localhost":
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
 def http_probe(url: str, timeout: float = 1.0) -> Callable[[], bool]:
     """Readiness probe for a Compose application, which owns its own ports.
 
@@ -226,13 +236,13 @@ def http_probe(url: str, timeout: float = 1.0) -> Callable[[], bool]:
     trust` would otherwise fail verification and spin forever.
     """
     context = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(
+        _ProxyElsewhere, urllib.request.HTTPSHandler(context=context)
+    )
 
     def probe() -> bool:
-        request = urllib.request.Request(url, method="GET")
         try:
-            with urllib.request.urlopen(
-                request, timeout=timeout, context=context
-            ) as response:
+            with opener.open(url, timeout=timeout) as response:
                 return response.status not in _GATEWAY_STATUSES
         except urllib.error.HTTPError as error:
             return error.code not in _GATEWAY_STATUSES

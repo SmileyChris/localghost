@@ -72,6 +72,9 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost run` says in one line that a command isn't there with `--detach` or
   `--isolate` too, and that the path of its socket is longer than the system
   allows. Each put a traceback in the log or on the terminal.
+- The status bar of a Compose run, or of one with `--isolate`, no longer says
+  "starting" for good when `HTTP_PROXY` is set. It asked the proxy for the
+  application, which only this machine can reach.
 
 ## [4.10.0] - 2026-12-28
 

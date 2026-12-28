@@ -276,12 +276,16 @@ def test_a_probe_that_never_succeeds_leaves_the_bar_loading():
 class _Server:
     """A real local HTTP server answering with one fixed status."""
 
-    def __init__(self, status: int):
+    def __init__(self, status: int, location: str = ""):
         handler_status = status
+        asked = self.asked = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                asked.append(self.path)
                 self.send_response(handler_status)
+                if location:
+                    self.send_header("Location", location)
                 self.end_headers()
 
             def log_message(self, *args):
@@ -334,6 +338,40 @@ def test_http_probe_treats_a_refused_connection_as_not_ready():
     server.close()
 
     assert statusbar.http_probe(url)() is False
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    """A proxy that answers everything, for this machine's programs to use."""
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    server = _Server(200)
+    monkeypatch.setenv("http_proxy", server.url)
+    yield server
+    server.close()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "demo.localhost"])
+def test_http_probe_does_not_ask_a_proxy_about_this_machine(proxy, host):
+    # The proxy would look for the application where the proxy runs.
+    server = _Server(502)
+    try:
+        assert statusbar.http_probe(f"http://{host}:{server.port}/")() is False
+    finally:
+        server.close()
+
+    assert proxy.asked == []
+
+
+def test_http_probe_follows_a_redirect_elsewhere_through_the_proxy(proxy):
+    server = _Server(302, "http://login.example/")
+    try:
+        assert statusbar.http_probe(server.url)() is True
+    finally:
+        server.close()
+
+    assert server.asked == ["/"]
+    assert proxy.asked == ["http://login.example/"]
 
 
 def test_http_probe_treats_an_answer_that_is_not_http_as_not_ready():
