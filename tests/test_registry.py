@@ -1,4 +1,5 @@
 import json
+import threading
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -127,6 +128,86 @@ def test_each_write_uses_its_own_temp_file(tmp_path, monkeypatch):
     assert len(sources) == 2 and len(set(sources)) == 2
     assert "blog.tmp" not in sources
     assert [p.name for p in (tmp_path / "registry").iterdir()] == ["blog.json"]
+
+
+def _in_the_middle_of(change, other, monkeypatch):
+    """Make `other` once `change` has read the entry, before it writes it back."""
+    others = []
+    real = Path.replace
+
+    def replace(self, target):
+        if not others:
+            others.append(threading.Thread(target=other))
+            others[0].start()
+            # It may well have to wait until `change` is done.
+            others[0].join(0.2)
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    change()
+    others[0].join(5)
+
+
+def _detach():
+    registry.update("blog", detached=True)
+
+
+def _stop_forward():
+    registry.set_forward_state("blog", "stopped")
+
+
+@pytest.mark.parametrize("detached_first", [True, False])
+def test_changes_made_at_once_to_a_forward_are_both_kept(monkeypatch, detached_first):
+    # As `sessions stop` and the terminal that follows the forward make them.
+    registry.record_forward("blog", 4000, detached=False)
+    pair = (_detach, _stop_forward) if detached_first else (_stop_forward, _detach)
+
+    _in_the_middle_of(*pair, monkeypatch)
+
+    [entry] = registry.entries()
+    assert (entry.detached, entry.forward_state) == (True, "stopped")
+
+
+@pytest.mark.parametrize("detached_first", [True, False])
+def test_a_save_at_once_with_a_detach_keeps_both(tmp_path, monkeypatch, detached_first):
+    registry.record("blog", tmp_path, "vite", detached=False)
+
+    def save():
+        registry.record("blog", tmp_path, "custom")
+
+    pair = (_detach, save) if detached_first else (save, _detach)
+    _in_the_middle_of(*pair, monkeypatch)
+
+    [entry] = registry.entries()
+    assert (entry.detached, entry.type) == (True, "custom")
+
+
+def test_a_forward_started_anew_is_not_undone_by_a_change_to_the_old(monkeypatch):
+    registry.record_forward("blog", 4000, detached=True)
+
+    def start():
+        registry.record_forward("blog", 5000, detached=True)
+
+    _in_the_middle_of(_stop_forward, start, monkeypatch)
+
+    [entry] = registry.entries()
+    assert entry.flags.port == 5000
+
+
+def test_a_forgotten_entry_is_not_written_back_by_a_late_change(monkeypatch):
+    registry.record_forward("blog", 4000, detached=False)
+
+    _in_the_middle_of(_detach, lambda: registry.forget("blog"), monkeypatch)
+
+    assert list(registry.registry_dir().iterdir()) == []
+
+
+def test_nothing_is_made_for_a_name_that_is_not_remembered():
+    _detach()
+    _stop_forward()
+    assert registry.forget("blog") is False
+
+    assert not registry.registry_dir().exists()
 
 
 def test_record_warns_instead_of_raising(tmp_path, monkeypatch, capsys):

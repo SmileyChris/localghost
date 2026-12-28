@@ -11,13 +11,15 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .feedback import warning
 from .paths import state_directory
-from .records import checked
+from .records import checked, holding
 
 
 @dataclass(frozen=True)
@@ -77,26 +79,27 @@ def record(
     holds them. Best-effort: a run must never fail because its ghost could not
     be written.
     """
-    previous = next((item for item in entries() if item.name == name), None)
     started = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
-    if detached is None:
-        detached = previous.detached if previous else False
-        started = previous.last_started if previous else started
-    if isolated is None:
-        isolated = previous.isolated if previous else False
-    entry = RegistryEntry(
-        hostname=f"{name}.localhost",
-        name=name,
-        # `run -C app` gives a path that means nothing from another directory.
-        directory=str(directory.resolve()),
-        type=run_type,
-        last_started=started,
-        detached=detached,
-        isolated=isolated,
-        flags=flags or RunFlags(),
-    )
     try:
-        _write(entry)
+        with _locked(name):
+            previous = next((item for item in entries() if item.name == name), None)
+            if detached is None:
+                detached = previous.detached if previous else False
+                started = previous.last_started if previous else started
+            if isolated is None:
+                isolated = previous.isolated if previous else False
+            entry = RegistryEntry(
+                hostname=f"{name}.localhost",
+                name=name,
+                # `run -C app` gives a path that means nothing from another directory.
+                directory=str(directory.resolve()),
+                type=run_type,
+                last_started=started,
+                detached=detached,
+                isolated=isolated,
+                flags=flags or RunFlags(),
+            )
+            _write(entry)
     except OSError as exc:
         warning("Could not record project for ghost pages", [str(exc)])
 
@@ -116,7 +119,8 @@ def record_forward(name: str, port: int, *, detached: bool) -> None:
         forward_state=None,
     )
     try:
-        _write(entry)
+        with _locked(name):
+            _write(entry)
     except OSError as exc:
         warning("Could not record forward for ghost pages", [str(exc)])
 
@@ -134,7 +138,7 @@ def set_forward_state(
     if entry is None or not is_forward(entry):
         return None
     try:
-        _write(replace(entry, forward_state=state))
+        _change(name, forward_state=state)
     except OSError as exc:
         if warn:
             warning("Could not update forward for ghost pages", [str(exc)])
@@ -152,7 +156,7 @@ def update(name: str, *, detached: bool) -> None:
     if entry is None:
         return
     try:
-        _write(replace(entry, detached=detached))
+        _change(name, detached=detached)
     except OSError as exc:
         warning("Could not update project for ghost pages", [str(exc)])
 
@@ -160,9 +164,33 @@ def update(name: str, *, detached: bool) -> None:
 def restore(entry: RegistryEntry) -> None:
     """Re-write a previously read entry verbatim (undo for `forget`)."""
     try:
-        _write(entry)
+        with _locked(entry.name):
+            _write(entry)
     except OSError as exc:
         warning("Could not restore project for ghost pages", [str(exc)])
+
+
+@contextmanager
+def _locked(name: str) -> Iterator[None]:
+    """Hold an entry against every other writer, and against its removal."""
+    path = registry_dir() / f"{name}.lock"
+    with holding(path):
+        try:
+            yield
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def _change(name: str, **changes: object) -> None:
+    """Write only `changes` to an entry, or nothing once it is gone.
+
+    A forward's leader and the terminal following it change the same entry. Each
+    reads it again under its lock, or it would put back what the other changed.
+    """
+    with _locked(name):
+        for entry in entries():
+            if entry.name == name:
+                _write(replace(entry, **changes))
 
 
 def _write(entry: RegistryEntry) -> None:
@@ -237,7 +265,10 @@ def forget(name: str) -> bool:
         return False
     path = registry_dir() / f"{name}.json"
     try:
-        path.unlink()
+        path.lstat()
+        # Under its lock, or a writer that had just read it would put it back.
+        with _locked(name):
+            path.unlink()
     except FileNotFoundError:
         return False
     return True

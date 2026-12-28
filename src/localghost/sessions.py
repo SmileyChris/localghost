@@ -8,7 +8,6 @@ then says whether a terminal is attached to.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import signal
@@ -28,7 +27,7 @@ from . import processes, registry
 from .compose import TAILNET_LABEL
 from .feedback import COMMAND, info, warning
 from .paths import state_directory
-from .records import checked
+from .records import checked, holding
 
 _STOP_GRACE_SECONDS = 10
 _KILL_SECONDS = 5
@@ -109,7 +108,7 @@ def _write(session_id: str, payload: dict[str, object]) -> None:
 @contextmanager
 def _locked(session_id: str) -> Iterator[None]:
     """Hold a record against every other writer, and against its removal."""
-    with _holding(_lock_path(session_id)):
+    with holding(_lock_path(session_id)):
         yield
 
 
@@ -131,29 +130,11 @@ _launching: set[str] = set()
 @contextmanager
 def _launch_lock(name: str, *, wait: bool = True) -> Iterator[None]:
     path = state_dir() / f"{name}.launch"
-    with _holding(path, wait=wait):
+    with holding(path, wait=wait):
         try:
             yield
         finally:
             path.unlink(missing_ok=True)
-
-
-@contextmanager
-def _holding(path: Path, *, wait: bool = True) -> Iterator[None]:
-    """Hold a lock file; without `wait`, BlockingIOError if somebody else does."""
-    state_dir().mkdir(parents=True, exist_ok=True)
-    while True:
-        with path.open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-            try:
-                current = path.stat().st_ino == os.fstat(handle.fileno()).st_ino
-            except FileNotFoundError:
-                current = False
-            if not current:
-                # Its last holder removed it while this waited.
-                continue
-            yield
-            return
 
 
 _FIELDS = frozenset(item.name for item in fields(Session)) - {"id"}

@@ -77,6 +77,10 @@ uses [Semantic Versioning](https://semver.org/).
   application, which only this machine can reach.
 - Messages are printed when the `COLUMNS` environment variable is 0, as it can be
   where a terminal has no size. Most commands showed nothing at all.
+- Two commands that change what localghost remembers of a project at the same
+  moment no longer undo each other's change. `sessions stop` and the terminal that
+  followed the forward could do so: its page went on saying "waiting", or
+  `sessions restore` passed over it.
 
 ## [4.10.0] - 2026-12-28
 
