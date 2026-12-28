@@ -31,6 +31,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost save --extend` refuses an override with a `%YAML 1.1` or `%TAG`
   directive and says to write it without one. It left the directive out of the
   file it wrote, and with it the meaning: `y: 0755` became `true: 0o755`.
+- `localghost save --extend` explains an override it cannot read, such as one
+  with an unquoted `2024-13-01`, instead of ending in a traceback.
 
 ## [4.10.0] - 2026-12-28
 

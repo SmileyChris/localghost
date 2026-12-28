@@ -401,6 +401,27 @@ def test_load_override_reports_invalid_yaml(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        "services:\n  web:\n    environment:\n      BUILD: 2024-13-01\n",
+        "services:\n  web: &web\n    <<: *web\n",
+        "services:\n? web:\n    image: nginx\n",
+    ],
+    ids=["a month that does not exist", "a merge of itself", "a mapping as a key"],
+)
+def test_load_override_reports_yaml_the_reader_fails_on(
+    tmp_path: Path, text: str
+) -> None:
+    """ruamel answers these with a ValueError, an AttributeError and a
+    TypeError of its own instead of a YAMLError."""
+    override = tmp_path / "compose.override.yaml"
+    override.write_text(text, encoding="utf-8")
+
+    with pytest.raises(click.ClickException, match="cannot be extended safely"):
+        load_override(override)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "%YAML 1.1\n---\nservices:\n  web:\n    environment:\n      y: 0755\n",
         "%TAG !e! tag:example.com,2000:\n---\nx-size: !e!small 1\n",
     ],

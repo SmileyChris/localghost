@@ -298,6 +298,13 @@ def load_override(path: Path) -> CommentedMap:
         ) from exc
     except (OSError, UnicodeError) as exc:
         raise click.ClickException(f"could not read existing '{path}': {exc}") from exc
+    # ruamel lets whatever failed inside it out for a date with no such month, a
+    # merge of itself, or a mapping as a key.
+    except Exception as exc:
+        raise click.ClickException(
+            f"existing '{path}' has YAML that cannot be extended safely ({exc}); "
+            "quote or rewrite that part, then try again"
+        ) from exc
     # ruamel reads by these directives but does not write them back, so what
     # followed them would change: `y: 0755` returns as `true: 0o755`.
     directives = yaml.doc_infos[0]
