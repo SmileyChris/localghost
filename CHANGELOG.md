@@ -25,6 +25,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Every command explains a broken `tailscale.json` and what to do about it.
   `trust install`, `trust status`, `tailscale share` and `tailscale trust` ended
   in a traceback, the first of them after it had installed the root.
+- Names, paths and messages are printed as they are when output goes to a file or
+  a pipe. Text in square brackets was left out, `:smile:` became an emoji, and a
+  folder called something like `a[/x]b` ended commands in a traceback.
 
 ## [4.10.0] - 2026-12-28
 

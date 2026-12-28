@@ -335,7 +335,8 @@ def _message(
 
 
 def _console(err: bool) -> Console:
-    return Console(stderr=err, highlight=False)
+    # What is printed holds names and paths, which are not ours to style.
+    return Console(stderr=err, highlight=False, markup=False, emoji=False)
 
 
 def _rich_terminal(err: bool) -> bool:

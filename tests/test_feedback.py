@@ -1,5 +1,8 @@
 import io
 import sys
+from pathlib import Path
+
+import pytest
 
 from localghost import feedback
 
@@ -226,6 +229,52 @@ class _Stream(io.StringIO):
 
     def isatty(self):
         return self._tty
+
+
+# A folder or a service can have a name that Rich would take for styling.
+_STYLED = "a[tag]b :smile: [/x]"
+
+
+@pytest.mark.parametrize("tty", [False, True], ids=["piped", "terminal"])
+@pytest.mark.parametrize(
+    "show",
+    [
+        lambda text: feedback.info(text),
+        lambda text: feedback.info([(text, "default")]),
+        lambda text: feedback.success(text),
+        lambda text: feedback.failure(text),
+        lambda text: feedback.warning(text, [text]),
+        lambda text: feedback.action(text, text, text),
+        lambda text: feedback.details([(text, text)], title=text),
+        lambda text: feedback.styled([(text, "default")]),
+        lambda text: feedback.choices(text, [(text, text, True)]),
+        lambda text: feedback.routes([(text, text)]),
+        lambda text: feedback.compose_dry_run(project=text, url=text),
+        lambda text: feedback.forward_plan(
+            name=text, port=80, url=text, background=False
+        ),
+        lambda text: feedback.run_plan(
+            name=text,
+            type="custom",
+            command=("serve",),
+            port=80,
+            url=text,
+            dry_run=False,
+            project_root=Path("/work") / text,
+        ),
+    ],
+)
+def test_text_that_looks_like_markup_is_shown_as_it_is(monkeypatch, show, tty):
+    stream = _Stream(tty)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", stream)
+
+    show(_STYLED)
+
+    shown = stream.getvalue()
+    for part in ("a[tag]b", ":smile:", "[/x]"):
+        assert part in shown
 
 
 def test_interrupt_break_gives_the_terminal_echo_its_own_line(monkeypatch):
