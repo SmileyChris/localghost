@@ -15,6 +15,8 @@ uses [Semantic Versioning](https://semver.org/).
   make the gateway and the hub was already running. It reported success, with
   tailnet names pointing at nothing. `run` and `hub up` show Docker's error then
   too, where they said that the gateway keeps retrying.
+- Resizing the terminal during a run no longer freezes or crashes it, which was
+  most likely when dragging the window's edge while the application was printing.
 
 ## [4.10.0] - 2026-12-28
 

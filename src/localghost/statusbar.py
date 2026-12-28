@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -262,7 +263,11 @@ class _Bar:
         self._message = message
         self._note: str | None = None
         self._lock = threading.Lock()
+        self._released = False
         self._stop = threading.Event()
+        # Wakes the painter to resize or to stop. A queue of this kind is safe
+        # to use from a signal handler, where an event or a lock can hang.
+        self._wake: queue.SimpleQueue[None] = queue.SimpleQueue()
         self._previous_winch: object = None
         self._painter: threading.Thread | None = None
         self._watcher: threading.Thread | None = None
@@ -272,11 +277,15 @@ class _Bar:
         if probe is None:
             self.ready_event.set()
 
-    def _emit(self, text: str) -> None:
+    def _emit(self, text: str, *, last: bool = False) -> None:
         # One write per repaint: the painter thread shares this descriptor
         # with the child process, and a small single write to a terminal is
         # not interleaved in practice.
         with self._lock:
+            if self._released:
+                # Another thread was about to draw as the run ended.
+                return
+            self._released = last
             self._stream.write(text)
             self._stream.flush()
 
@@ -346,17 +355,24 @@ class _Bar:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.put(None)
         if self._previous_winch is not None:
             with contextlib.suppress(ValueError):
                 signal.signal(signal.SIGWINCH, self._previous_winch)
         _, height = _terminal_size()
         # Save before releasing: resetting the region homes the cursor too,
         # so saving afterwards would restore the shell to row 1.
-        self._emit(f"{_SAVE_CURSOR}\x1b[r\x1b[{height};1H\x1b[2K{_RESTORE_CURSOR}")
+        self._emit(
+            f"{_SAVE_CURSOR}\x1b[r\x1b[{height};1H\x1b[2K{_RESTORE_CURSOR}", last=True
+        )
 
     def _on_winch(self, signum: int, frame: object) -> None:
+        # This interrupts the main thread anywhere, even while it holds our lock
+        # or is halfway through a write to the stream, so the painter resizes.
+        # It looks at the size after taking this, so one waiting is enough.
         del signum, frame
-        self.resize()
+        if self._wake.empty():
+            self._wake.put(None)
 
     def _watch(self) -> None:
         assert self._probe is not None
@@ -368,11 +384,18 @@ class _Bar:
             # A spinning bar has to tick faster than a settled one, which only
             # repaints to heal over a child that cleared the screen.
             settled = self.ready_event.is_set()
-            if self._stop.wait(_REPAINT_SECONDS if settled else _SPINNER_SECONDS):
+            try:
+                self._wake.get(
+                    timeout=_REPAINT_SECONDS if settled else _SPINNER_SECONDS
+                )
+                paint = self.resize
+            except queue.Empty:
+                if not settled:
+                    self._frame += 1
+                paint = self.draw
+            if self._stop.is_set():
                 return
-            if not settled:
-                self._frame += 1
-            self.draw()
+            paint()
 
 
 class _Disabled:

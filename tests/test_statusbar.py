@@ -1,9 +1,11 @@
 """Behaviour of the pinned status bar drawn during foreground runs."""
 
+import io
 import re
 import signal
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -458,16 +460,99 @@ def test_poll_until_ready_swallows_connection_errors_until_success():
     assert statusbar._poll_until_ready(probe, threading.Event(), interval=0) is True
 
 
-def test_winch_handler_resizes_the_region(monkeypatch):
+def wait_until(condition) -> bool:
+    deadline = time.monotonic() + 2
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+def test_a_window_signal_resizes_the_region(monkeypatch):
+    # Only the signal can wake the painter in time.
+    monkeypatch.setattr(statusbar, "_REPAINT_SECONDS", 60)
     stream = Stream()
     size = [80, 24]
     monkeypatch.setattr(statusbar, "_terminal_size", lambda: tuple(size))
 
-    with statusbar.pinned(URL, stream=stream) as bar:
-        size[1] = 30
-        bar._on_winch(signal.SIGWINCH, None)
+    def written_at(height: int) -> list[str]:
+        size[1] = height
+        before = len(stream.chunks)
+        signal.raise_signal(signal.SIGWINCH)
+        assert wait_until(lambda: len(stream.chunks) == before + 2)
+        return stream.chunks[before:]
 
-    assert "\x1b[1;29r" in stream.text
+    with statusbar.pinned(URL, stream=stream) as bar:
+        # At the first height again too: a terminal forgets its region each time.
+        for height in (30, 24):
+            region, drawn = written_at(height)
+            assert f"\x1b[1;{height - 1}r" in region
+            assert f"\x1b[{height};1H" in drawn and HOST in visible(drawn)
+
+    bar._painter.join(1)
+    assert not bar._painter.is_alive()
+
+
+class _Dragged(io.RawIOBase):
+    """A terminal whose window changes size halfway through each write to it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.text = ""
+
+    def isatty(self) -> bool:
+        return True
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data) -> int:
+        if threading.current_thread() is threading.main_thread():
+            signal.raise_signal(signal.SIGWINCH)
+        self.text += bytes(data).decode()
+        return len(data)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda bar, stream: print("application output", file=stream, flush=True),
+        lambda bar, stream: bar.status("starting app"),
+    ],
+    ids=["by the program", "by the bar"],
+)
+def test_a_resize_during_a_write_neither_fails_nor_hangs(monkeypatch, write):
+    def hung(signum, frame):
+        raise AssertionError("the handler waits for what it interrupted")
+
+    monkeypatch.setattr(statusbar, "_REPAINT_SECONDS", 60)
+    terminal = _Dragged()
+    stream = io.TextIOWrapper(io.BufferedWriter(terminal), encoding="utf-8")
+    previous = signal.signal(signal.SIGALRM, hung)
+    signal.setitimer(signal.ITIMER_REAL, 5)
+    try:
+        with statusbar.pinned(URL, stream=stream) as bar:
+            drawn = len(terminal.text)
+            write(bar, stream)
+            assert wait_until(lambda: "\x1b[1;23r" in terminal.text[drawn:])
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_nothing_is_drawn_once_the_region_is_released():
+    stream = Stream()
+
+    with statusbar.pinned(URL, stream=stream) as bar:
+        pass
+
+    released = stream.text
+    # Another thread can be on its way to these as the run ends, and a region
+    # set now would stay behind for the user's shell.
+    bar.resize()
+    bar.ready()
+    assert stream.text == released
 
 
 def test_repaint_thread_ticks_the_spinner_then_stops(monkeypatch):
