@@ -28,6 +28,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Names, paths and messages are printed as they are when output goes to a file or
   a pipe. Text in square brackets was left out, `:smile:` became an emoji, and a
   folder called something like `a[/x]b` ended commands in a traceback.
+- `localghost save --extend` refuses an override with a `%YAML 1.1` or `%TAG`
+  directive and says to write it without one. It left the directive out of the
+  file it wrote, and with it the meaning: `y: 0755` became `true: 0o755`.
 
 ## [4.10.0] - 2026-12-28
 

@@ -14,6 +14,7 @@ from typing import Any
 import click
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.docinfo import Version
 from ruamel.yaml.error import YAMLError
 
 from .compose import TAILNET_LABEL, declared_ports
@@ -297,6 +298,14 @@ def load_override(path: Path) -> CommentedMap:
         ) from exc
     except (OSError, UnicodeError) as exc:
         raise click.ClickException(f"could not read existing '{path}': {exc}") from exc
+    # ruamel reads by these directives but does not write them back, so what
+    # followed them would change: `y: 0755` returns as `true: 0o755`.
+    directives = yaml.doc_infos[0]
+    if directives.doc_version == Version(1, 1) or directives.tags:
+        raise click.ClickException(
+            f"existing '{path}' has a %YAML 1.1 or %TAG directive and cannot be "
+            "extended safely; write it without the directive, then try again"
+        )
     if not isinstance(document, CommentedMap):
         raise click.ClickException(f"existing '{path}' must contain a YAML mapping")
     return document

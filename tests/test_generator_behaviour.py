@@ -398,6 +398,25 @@ def test_load_override_reports_invalid_yaml(tmp_path: Path) -> None:
         load_override(override)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "%YAML 1.1\n---\nservices:\n  web:\n    environment:\n      y: 0755\n",
+        "%TAG !e! tag:example.com,2000:\n---\nx-size: !e!small 1\n",
+    ],
+)
+def test_load_override_refuses_directives_it_would_lose(
+    tmp_path: Path, text: str
+) -> None:
+    """ruamel reads by these directives and then writes the file without them:
+    `y: 0755` came back as `true: 0o755`, and `!e!small` meant nothing."""
+    override = tmp_path / "compose.override.yaml"
+    override.write_text(text, encoding="utf-8")
+
+    with pytest.raises(click.ClickException, match="write it without the directive"):
+        load_override(override)
+
+
 def test_load_override_reports_read_errors(tmp_path: Path) -> None:
     override = tmp_path / "missing.yaml"
 
