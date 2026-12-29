@@ -21,7 +21,8 @@ _GATEWAY_STATUSES = frozenset({502, 503, 504})
 _TIMEOUT = 2.0
 # How long a silent application is taken to be starting rather than stuck.
 STARTING_SECONDS = 30.0
-# The hub takes in what changes in Docker every two seconds at most.
+# A hub that an older localghost started takes in what changes in Docker every two
+# seconds at most.
 _DROPPED_SECONDS = 3.0
 
 RESPONDING = "responding"
@@ -113,8 +114,8 @@ def wait_until_dropped(hostnames: list[str]) -> None:
     """Wait for the hub to notice that what served these has just been stopped.
 
     Until it does, it passes requests on to an address where nothing is left to
-    refuse them, and they hang for ten seconds and more. The other services of a
-    Compose project have names under its own.
+    refuse them, and they hang until it gives up. The other services of a Compose
+    project have names under its own.
     """
     names = [f"{before}{hostname}`" for hostname in hostnames for before in "`."]
     deadline = time.monotonic() + _DROPPED_SECONDS

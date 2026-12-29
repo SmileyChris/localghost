@@ -18,6 +18,11 @@ services:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=localghost
+      # By default, Traefik takes in what starts and stops every two seconds at most.
+      # Until then, requests go to where nothing is left to refuse them: give up on
+      # those after three seconds, not thirty.
+      - --providers.providersthrottleduration=100ms
+      - --serverstransport.forwardingtimeouts.dialtimeout=3s
       - --experimental.localplugins.localghostFallback.modulename=github.com/SmileyChris/traefik-localghost-fallback
       # Docker hands Traefik loopback connections from an address of its own;
       # every request passes this middleware so applications see 127.0.0.1.

@@ -68,6 +68,12 @@ Traefik reads Docker metadata through a read-only bind mount of
 - `network=localghost`, so backend traffic uses the shared network; and
 - explicit consumer labels for router rules and backend ports.
 
+Traefik takes in a container's start or stop right away, also while others come
+and go: `providersThrottleDuration` is 100 ms, where its default is two seconds.
+A request that arrives in between goes to an address where nothing is left to
+refuse it, so Traefik gives up on connecting after three seconds (`dialTimeout`),
+not after thirty.
+
 The network setting controls Traefik's connection path; it does not prevent
 Traefik from seeing Docker metadata. See [Security and trust](security.md) for
 that distinction.

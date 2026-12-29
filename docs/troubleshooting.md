@@ -87,6 +87,11 @@ For an application run on the host, a 502 that turns into the ghost page after
 about half a minute means the application stopped listening. See
 [A hostname shows "is offline"](#a-hostname-shows-is-offline-instead-of-my-app).
 
+A 504, or a 502 after three seconds, means that nothing took the connection in
+that time. Either the container has just stopped, or the server is too busy to
+accept another request. One that handles a single request at a time gets there
+when a page asks for many things at once; give it more workers or threads.
+
 Inspect network membership with:
 
 ```sh

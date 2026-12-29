@@ -7,6 +7,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The hub takes in right away what starts and stops. It did so every two seconds at
+  most, so a small application now answers about a second sooner after `run`, and
+  two seconds sooner after `restart`.
+- The hub gives up on connecting to a container after 3 seconds, not 30. That is how
+  long a request could hang that was sent while the container was being stopped. A
+  server that is too busy to accept a connection in that time gets a 504 for it, as
+  one on the host already got a 502.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

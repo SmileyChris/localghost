@@ -33,6 +33,8 @@ services:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=localghost
+      - --providers.providersthrottleduration=100ms
+      - --serverstransport.forwardingtimeouts.dialtimeout=3s
       - --providers.plugin.localghostCA.dockerendpoint=unix:///var/run/docker.sock
       - --providers.plugin.localghostCA.network=localghost
       - --providers.plugin.localghostCA.storagepath=/var/lib/localghost-ca

@@ -14,6 +14,7 @@ Start here:
 | 404 "nothing is running at ..." | No route has that hostname. Compare it with `{localghost} status`. For Compose, see `{localghost} guide compose` |
 | Any other 404 | It comes from the app |
 | 502 | Normal for the first seconds. If it stays, the route exists but the app isn't answering: read its log. In Compose, check that it listens on 0.0.0.0 and that the port label is right |
+| 504, or 502 after three seconds | Nothing took the connection in that time. Normal for a moment while the app stops. If it stays, the server is too busy: give one that handles a single request at a time more workers or threads |
 | 503 "is offline" page | Normal for the first seconds after a start. If it stays, read the log. The app exited, or it is listening on another port; with native Docker on Linux the log says which after about ten seconds, and corrects itself if the app was only slow. Fix that, then `{localghost} restart NAME --detach`. In Compose, run `docker compose -p NAME ps`: a service whose healthcheck isn't passing has no route |
 | 503 "is waiting" page | A forward has no server to route to. `session.route` in `{localghost} sessions list --json` says why |
 | 400 or 403 from the app | The framework rejects the hostname; see below |

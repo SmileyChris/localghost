@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 from localghost.cli import LOCALGHOST_VERSION
@@ -59,6 +60,8 @@ def test_proxy_compose_matches_the_public_contract() -> None:
         "--providers.docker=true",
         "--providers.docker.exposedbydefault=false",
         "--providers.docker.network=localghost",
+        "--providers.providersthrottleduration=100ms",
+        "--serverstransport.forwardingtimeouts.dialtimeout=3s",
         "--experimental.localplugins.localghostFallback.modulename=github.com/SmileyChris/traefik-localghost-fallback",
         "--experimental.localplugins.localghostClient.modulename=github.com/SmileyChris/traefik-localghost-client",
         "--entrypoints.web.http.middlewares=localghost-client@docker",
@@ -447,29 +450,36 @@ def test_public_suffix_tailscale_overlay_serves_http_only() -> None:
     )
 
 
-def test_every_hub_variant_names_this_machine_as_loopback(tmp_path) -> None:
-    src = ROOT / "src" / "localghost"
-    base = src / "proxy_compose.yaml"
-    https = src / "proxy_compose_https.yaml"
-    tailnet = src / "proxy_compose_tailscale.yaml"
-    tailnet_https = src / "proxy_compose_tailscale_https.yaml"
+def hub_variants(registry: Path) -> Iterator[tuple[str, dict]]:
+    """Each way the hub is put together, and what its Traefik then is."""
     variants = {
-        "http": ((base,), {"web"}),
-        "https": ((base, https), {"web", "websecure"}),
-        "tailnet over http": ((base, tailnet), {"web", "websecure"}),
-        "tailnet over https": (
-            (base, https, tailnet, tailnet_https),
-            {"web", "websecure"},
-        ),
+        "http": ("",),
+        "https": ("", "_https"),
+        "tailnet over http": ("", "_tailscale"),
+        "tailnet over https": ("", "_https", "_tailscale", "_tailscale_https"),
     }
-    for name, (files, entrypoints) in variants.items():
-        traefik = compose_model(
-            *files,
+    for name, files in variants.items():
+        model = compose_model(
+            *(ROOT / "src/localghost" / f"proxy_compose{file}.yaml" for file in files),
             LOCALGHOST_IMAGE_TAG="test",
-            LOCALGHOST_REGISTRY_DIR=str(tmp_path),
+            LOCALGHOST_REGISTRY_DIR=str(registry),
             LOCALGHOST_TAILSCALE_SUFFIX="tail1234",
-        )["services"]["traefik"]
+        )
+        yield name, model["services"]["traefik"]
+
+
+def test_every_hub_variant_keeps_up_with_what_starts_and_stops(tmp_path) -> None:
+    # Compose replaces `command` outright, so an overlay has to repeat these.
+    for name, traefik in hub_variants(tmp_path):
+        command = traefik["command"]
+        assert "--providers.providersthrottleduration=100ms" in command, name
+        assert "--serverstransport.forwardingtimeouts.dialtimeout=3s" in command, name
+
+
+def test_every_hub_variant_names_this_machine_as_loopback(tmp_path) -> None:
+    for name, traefik in hub_variants(tmp_path):
         command = set(traefik["command"])
+        entrypoints = {"web"} if name == "http" else {"web", "websecure"}
         assert (
             "--experimental.localplugins.localghostClient.modulename="
             "github.com/SmileyChris/traefik-localghost-client"
