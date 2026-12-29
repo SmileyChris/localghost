@@ -28,7 +28,8 @@ uses [Semantic Versioning](https://semver.org/).
   It said that the application was still running, and exited 0.
 - A terminal that was paused as its run ended still shows the last of the output
   and how the run ended after Ctrl+Z, another key or a resize. localghost said
-  that the application was still running, and exited 0.
+  that the application was still running, and exited 0. It did so for any
+  terminal while the route of an application that had ended was being removed.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.

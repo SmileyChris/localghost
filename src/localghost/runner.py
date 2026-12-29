@@ -1112,6 +1112,9 @@ def execute(
                 with contextlib.suppress(AttributeError, ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
                 info("Force quitting.")
+                # Even a killed process takes a moment to go.
+                with contextlib.suppress(subprocess.TimeoutExpired, _ForceQuit):
+                    child.wait(1)
     finally:
         try:
             if bridge_attempted:

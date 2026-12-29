@@ -878,7 +878,7 @@ def test_execute_force_quits_stuck_child(monkeypatch, free_port):
     class Child:
         pid = 123
 
-        def wait(self):
+        def wait(self, timeout=None):
             waits["count"] += 1
             if waits["count"] == 1:
                 raise KeyboardInterrupt

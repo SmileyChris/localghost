@@ -3,6 +3,7 @@
 import errno
 import hashlib
 import io
+import itertools
 import json
 import os
 import select
@@ -414,6 +415,47 @@ def test_keys_typed_as_a_run_ends_are_not_taken_for_leaving(
 
     _eventually(lambda: not sessions.alive(session))
     assert sessions.read(session.id) is None
+
+
+def test_a_run_is_over_before_its_route_is_removed(supervised, tmp_path) -> None:
+    """Until then it could be joined, and was said to be still running."""
+    removed = tmp_path / "removed"
+    path, session = supervised(
+        _plan(tmp_path, (sys.executable, "-c", "print('bye')")),
+        teardown=lambda: _eventually(removed.exists),
+    )
+    client = _Connection(path)
+    client.wait_for_output(b"bye")
+
+    _eventually(lambda: not attach._still_going(session), timeout=3)
+
+    assert client.exit is None
+    removed.touch()
+    assert client.wait_for_exit()["status"] == 0
+
+
+def test_a_run_is_over_once_its_application_is_force_quit(
+    supervised, tmp_path, quick_to_insist
+) -> None:
+    """The wait for the application had been given up, so its end went unheard."""
+    removed = tmp_path / "removed"
+    path, session = supervised(
+        _plan(tmp_path, (sys.executable, "-c", _STUBBORN)),
+        teardown=lambda: _eventually(removed.exists),
+    )
+    client = _Connection(path)
+    client.wait_for_output(b"READY")
+
+    client.send_signal("SIGINT")
+    time.sleep(0.2)
+    assert attach._still_going(session)
+    client.send_signal("SIGINT")
+
+    _eventually(lambda: not attach._still_going(session), timeout=3)
+
+    assert client.exit is None
+    removed.touch()
+    assert client.wait_for_exit()["status"] == 128 + signal.SIGINT
 
 
 def test_its_record_is_settled_before_its_socket_goes(supervised, tmp_path) -> None:
@@ -986,6 +1028,39 @@ def test_what_is_typed_before_leaving_arrives_even_as_the_application_prints(
 
     assert select.select([server._terminal], [], [], 0)[0]
     assert os.read(server._terminal, 100) == b"yes\n"
+
+
+def test_what_an_application_leaves_behind_does_not_hold_up_the_end(
+    server, monkeypatch
+) -> None:
+    """It printed without a pause, and the end was only told after one. Until
+    then no key got a terminal away."""
+    os.write(server._terminal, b"still printing")
+    monkeypatch.setattr(server, "_read_application", lambda: None)
+    server.application_ended()
+    server.finish(0, None)
+    ending = threading.Thread(target=server._loop, daemon=True)
+
+    ending.start()
+    ending.join(5)
+
+    assert not ending.is_alive()
+
+
+def test_the_last_output_is_not_given_up_on_for_a_slow_disk(
+    server, tmp_path, monkeypatch
+) -> None:
+    """The log is written in between, and here that takes a second each time."""
+    clock = itertools.count()
+    monkeypatch.setattr(supervisor, "time", SimpleNamespace(monotonic=clock.__next__))
+    monkeypatch.setattr(supervisor, "_READ_BYTES", 100)
+    os.write(server._terminal, b"x" * 2000 + b"the end")
+    server.application_ended()
+    server.finish(0, None)
+
+    server._loop()
+
+    assert (tmp_path / "demo.log").read_bytes().endswith(b"the end")
 
 
 def test_a_full_socket_keeps_output_for_later(server) -> None:

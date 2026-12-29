@@ -57,6 +57,9 @@ _READ_BYTES = 1 << 16
 _CLIENT_BACKLOG = 1 << 20
 _LOG_LIMIT = 16 << 20
 _DRAIN_SECONDS = 0.05
+# How many reads such a pause is waited for, as what the application left behind can
+# print on. It takes about six to empty a terminal, which holds some 20 kB.
+_LAST_READS = 32
 _FLUSH_SECONDS = 2.0
 # How much later than its application this may hear that the machine is going down.
 _SHUTDOWN_NOTICE_SECONDS = 1.0
@@ -172,11 +175,17 @@ class _Server:
         # What the application's terminal has no room for until it reads.
         self._typed = bytearray()
         os.set_blocking(master, False)
+        self._ended = False
         self._result: dict[str, object] | None = None
         self._wake_read, self._wake_write = os.pipe()
         self.attached_at_exit = False
         self.ending_shown = False
         self.greeted = threading.Event()
+
+    def application_ended(self) -> None:
+        """Stop listening: there is no run to join any more, nor to leave going."""
+        self._ended = True
+        os.write(self._wake_write, b".")
 
     def finish(self, status: int, message: str | None) -> None:
         self._result = {"status": status, "message": message}
@@ -199,8 +208,13 @@ class _Server:
             os.kill(os.getpid(), signal.SIGTERM)
 
     def _loop(self) -> None:
+        last_reads = 0
         while True:
-            readers = [self._master, self._listener, self._wake_read, *self._clients]
+            readers = [self._master, self._wake_read, *self._clients]
+            if self._ended:
+                self._listener.close()
+            else:
+                readers.append(self._listener)
             writers = [c for c, item in self._clients.items() if item.backlog]
             if self._typed:
                 writers.append(self._master)
@@ -221,9 +235,11 @@ class _Server:
                     self._type()
                 elif target in self._clients:
                     self._flush(self._clients[target])
-            if self._result and self._master not in readable:
-                self._say_goodbye()
-                return
+            if self._result:
+                last_reads += 1
+                if self._master not in readable or last_reads == _LAST_READS:
+                    self._say_goodbye()
+                    return
 
     def _read_application(self) -> None:
         try:
@@ -360,7 +376,7 @@ class _Server:
         terminal that is paused, and is lost if that is closed. Nor is a client that
         hangs up, as only Linux tells whether it had read everything.
         """
-        # From here on there is no run to join, nor to leave going.
+        # Still open if the application never started.
         self._listener.close()
         self.attached_at_exit = bool(self._clients)
         assert self._result is not None
@@ -440,11 +456,13 @@ def serve(spec: dict[str, object]) -> int:
     class Application(subprocess.Popen):
         def wait(self, timeout: float | None = None) -> int:
             try:
-                return super().wait(timeout)
+                status = super().wait(timeout)
             finally:
                 # It has ended or is asked to. What is said about that goes to
                 # the same terminal, and must not wait for Ctrl+Q.
                 _let_go(terminal)
+            server.application_ended()
+            return status
 
     def spawn(
         launch: list[str], *, cwd: Path, env: dict[str, str]
