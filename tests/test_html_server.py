@@ -18,9 +18,13 @@ def server(tmp_path, monkeypatch):
     (tmp_path / "style.css").write_text("body {}")
     handler = partial(html_server.Handler, directory=str(tmp_path))
     with html_server.Server(("127.0.0.1", 0), handler) as running:
+        # So that closing it waits for a stream to end. That would go on for 15
+        # seconds, and read the clock that other tests replace.
+        running.daemon_threads = False
         threading.Thread(target=running.serve_forever, daemon=True).start()
         yield tmp_path, running.server_address[1]
         running.shutdown()
+        monkeypatch.setattr(html_server, "_HEARTBEAT", 0)
 
 
 def get(port, path, method="GET"):
@@ -88,14 +92,14 @@ def test_one_stream_reports_each_change_by_path(server):
     root, port = server
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     connection.request("GET", html_server.RELOAD_PATH)
-    response = connection.getresponse()
-    assert response.getheader("Content-Type") == "text/event-stream"
+    with connection.getresponse() as response:
+        assert response.getheader("Content-Type") == "text/event-stream"
 
-    (root / "inner" / "new.html").write_text("new")
-    assert read_event(response) == [b"data: /inner/new.html\n"]
+        (root / "inner" / "new.html").write_text("new")
+        assert read_event(response) == [b"data: /inner/new.html\n"]
 
-    (root / "style.css").write_text("body { color: red }")
-    assert read_event(response) == [b"data: /style.css\n"]
+        (root / "style.css").write_text("body { color: red }")
+        assert read_event(response) == [b"data: /style.css\n"]
 
 
 def test_changed_paths_are_url_paths_of_added_removed_and_modified_files(tmp_path):
