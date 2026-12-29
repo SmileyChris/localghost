@@ -258,9 +258,10 @@ def test_probe_success_flips_the_bar_to_ready():
 
     with statusbar.pinned(URL, stream=stream, probe=lambda: True) as bar:
         assert bar.ready_event.wait(2), "probe never marked the bar ready"
+        # It is drawn right after that.
+        assert wait_until(lambda: "starting" not in visible(stream.chunks[-1]))
         latest = stream.chunks[-1]
 
-    assert "starting" not in visible(latest)
     assert HOST in visible(latest)
 
 
