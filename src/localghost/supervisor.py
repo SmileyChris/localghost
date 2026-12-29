@@ -136,6 +136,7 @@ class _Client:
         self.connection = connection
         self.reader = FrameReader()
         self.backlog = bytearray()
+        self.greeted = False
 
 
 class _Server:
@@ -161,6 +162,7 @@ class _Server:
         self._result: dict[str, object] | None = None
         self._wake_read, self._wake_write = os.pipe()
         self.attached_at_exit = False
+        self.ending_shown = False
         self.greeted = threading.Event()
 
     def finish(self, status: int, message: str | None) -> None:
@@ -273,6 +275,7 @@ class _Server:
             _set_size(self._master, fields["rows"], fields["cols"])
             self._send(client, frame(OUTPUT, self._replayable()))
             self._mark_detached(False)
+            client.greeted = True
             self.greeted.set()
         elif kind == RESIZE:
             _set_size(self._master, fields["rows"], fields["cols"])
@@ -320,19 +323,44 @@ class _Server:
         registry.update(self._name, detached=detached)
 
     def _say_goodbye(self) -> None:
+        """Tell each client how the run ended, and wait for one to have shown it.
+
+        A client hangs up as soon as it has read that. Having sent it isn't enough:
+        all of it can sit unread in the socket of a terminal that is paused, and is
+        lost if that is closed.
+        """
         self.attached_at_exit = bool(self._clients)
         assert self._result is not None
         for client in list(self._clients.values()):
             self._send(client, control(EXIT, **self._result))
         deadline = time.monotonic() + _FLUSH_SECONDS
-        while time.monotonic() < deadline:
+        while self._clients and time.monotonic() < deadline:
             waiting = [c for c, item in self._clients.items() if item.backlog]
-            if not waiting:
+            if self.ending_shown and not waiting:
                 return
-            _, writable, _ = select.select([], waiting, [], _DRAIN_SECONDS)
+            readable, writable, _ = select.select(
+                list(self._clients), waiting, [], _DRAIN_SECONDS
+            )
             for connection in writable:
                 if connection in self._clients:
                     self._flush(self._clients[connection])
+            for connection in readable:
+                if connection in self._clients:
+                    self._see_off(self._clients[connection])
+
+    def _see_off(self, client: _Client) -> None:
+        """Note whether a client that hangs up had read all it was to be sent."""
+        try:
+            if client.connection.recv(_READ_BYTES):
+                # Typed too late for the application.
+                return
+            self.ending_shown |= client.greeted and not client.backlog
+        except BlockingIOError:
+            return
+        except OSError:
+            # Which is how Linux reports that something was left unread.
+            pass
+        self._drop(client)
 
 
 def _take_terminal() -> None:
@@ -421,11 +449,13 @@ def serve(spec: dict[str, object]) -> int:
     server.join()
     listener.close()
     socket_path.unlink(missing_ok=True)
-    if server.attached_at_exit:
+    if server.ending_shown:
         sessions.discard_by_id(spec["session"])
     else:
-        # Nobody saw how it ended, so the record stays to find its log by.
-        sessions.mark_ended(spec["session"], terminated=_was_terminated(heard))
+        # Nobody saw how it ended, so the record stays to find its log by. One
+        # that was attached to a terminal is still not one to restore.
+        terminated = not server.attached_at_exit and _was_terminated(heard)
+        sessions.mark_ended(spec["session"], terminated=terminated)
     return status
 
 

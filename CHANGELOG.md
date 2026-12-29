@@ -55,6 +55,9 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took 15 seconds,
   said that the session did not stop, though it had, and exited 1.
+- `localghost sessions logs` finds the log of a run that ended while its terminal
+  was paused, even if that terminal is then closed. It said "no logged project",
+  though nothing had shown how the run ended.
 - Closing the terminal that `localghost forward` was started from leaves the
   forward detached, as Ctrl+Z does. It was still listed as running in that
   terminal, and `localghost sessions restore` passed over it after a reboot.

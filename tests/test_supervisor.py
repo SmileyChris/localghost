@@ -175,7 +175,20 @@ class _Connection:
 
     def wait_for_exit(self) -> dict:
         self.wait_for(lambda c: c.exit is not None)
+        # As a terminal does once it knows, which is how the supervisor can tell.
+        self.close()
         return self.exit
+
+    def leave_the_end_unread(self) -> None:
+        """Wait until it is there to be read, as one that is paused would."""
+
+        def sent() -> bool:
+            unread = self.socket.recv(65536, socket.MSG_PEEK)
+            frames = supervisor.FrameReader().feed(unread)
+            return any(kind == supervisor.EXIT for kind, _ in frames)
+
+        self.socket.settimeout(10)
+        _eventually(sent)
 
     def send_signal(self, name: str) -> None:
         self.socket.sendall(supervisor.control(supervisor.SIGNAL, signal=name))
@@ -317,6 +330,56 @@ def test_an_application_ending_unattended_leaves_its_record_and_log(
     assert b"bye" in (tmp_path / "demo.log").read_bytes()
 
 
+@pytest.mark.parametrize("then", ["closed", "still paused"])
+def test_an_end_that_no_terminal_showed_leaves_the_record_and_log(
+    supervised, tmp_path, monkeypatch, then
+) -> None:
+    """A socket holds a good deal, so one that is paused can have been sent all
+    of it and show none. `sessions logs` then found nothing to say why it ended."""
+    monkeypatch.setattr(supervisor, "_FLUSH_SECONDS", 0.5)
+    path, session = supervised(_plan(tmp_path, (sys.executable, "-c", "print('why')")))
+    client = _Connection(path)
+    client.leave_the_end_unread()
+
+    if then == "closed":
+        client.close()
+
+    _eventually(lambda: not sessions.alive(session))
+    logs = CliRunner().invoke(cli, ["sessions", "logs", "demo"])
+    assert logs.exit_code == 0, logs.output
+    assert logs.output == "why\n"
+
+
+def test_one_terminal_that_showed_the_end_is_enough(supervised, monkeypatch) -> None:
+    # Nothing here waits as long as this for the terminal that is paused.
+    monkeypatch.setattr(supervisor, "_FLUSH_SECONDS", 60)
+    path, session = supervised()
+    paused = _Connection(path)
+    reading = _Connection(path)
+    paused.wait_for_output(b"CTTY ok")
+
+    reading.send_signal("SIGINT")
+    reading.wait_for_exit()
+
+    _eventually(lambda: not sessions.alive(session))
+    assert sessions.read(session.id) is None
+
+
+def test_keys_typed_as_a_run_ends_are_not_taken_for_leaving(
+    supervised, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(supervisor, "_FLUSH_SECONDS", 60)
+    path, session = supervised(_plan(tmp_path, (sys.executable, "-c", "print('why')")))
+    client = _Connection(path)
+    client.leave_the_end_unread()
+
+    client.socket.sendall(supervisor.frame(supervisor.INPUT, b"too late"))
+    client.wait_for_exit()
+
+    _eventually(lambda: not sessions.alive(session))
+    assert sessions.read(session.id) is None
+
+
 @pytest.mark.parametrize("told", [False, True])
 def test_only_one_that_was_told_to_stop_can_be_restored(
     supervised, tmp_path, monkeypatch, told
@@ -333,6 +396,23 @@ def test_only_one_that_was_told_to_stop_can_be_restored(
     monkeypatch.setattr(processes, "boot_id", lambda: "the next boot")
 
     assert [item.name for item in sessions.restorable()] == ["demo"] * told
+
+
+def test_one_still_attached_when_it_was_told_to_stop_is_not_restored(
+    supervised, monkeypatch
+) -> None:
+    """Its record is only kept because the terminal never showed the end."""
+    monkeypatch.setattr(supervisor, "_FLUSH_SECONDS", 0.1)
+    path, session = supervised()
+    paused = _Connection(path)
+    paused.wait_for_output(b"CTTY ok")
+
+    os.kill(session.pid, signal.SIGTERM)
+
+    _eventually(lambda: not sessions.alive(session))
+    assert sessions.read(session.id) is not None
+    monkeypatch.setattr(processes, "boot_id", lambda: "the next boot")
+    assert sessions.restorable() == []
 
 
 def test_a_start_failure_reaches_the_terminal_as_a_message(
@@ -839,7 +919,11 @@ def test_the_replay_is_whole_until_then(server) -> None:
     assert server._replayable() == b"line one\nline two"
 
 
-def test_saying_goodbye_flushes_what_a_slow_client_is_owed(server) -> None:
+def test_saying_goodbye_flushes_what_a_slow_client_is_owed(
+    server, monkeypatch
+) -> None:
+    # It never hangs up, so this is waited out.
+    monkeypatch.setattr(supervisor, "_FLUSH_SECONDS", 0.1)
     theirs, client = _client_of(server)
     client.backlog += b"owed"
     server.finish(5, "why")
@@ -853,6 +937,22 @@ def test_saying_goodbye_flushes_what_a_slow_client_is_owed(server) -> None:
     assert frames[-1][0] == supervisor.EXIT
     assert json.loads(frames[-1][1]) == {"status": 5, "message": "why"}
     theirs.close()
+
+
+@pytest.mark.parametrize("greeted", [True, False])
+def test_the_status_alone_is_not_the_whole_end(server, greeted) -> None:
+    """One that connected too late to be sent any output only hears that."""
+    theirs, client = _client_of(server)
+    client.greeted = greeted
+    server.finish(0, None)
+    goodbye = threading.Thread(target=server._say_goodbye)
+    goodbye.start()
+
+    assert supervisor.FrameReader().feed(theirs.recv(65536))[0][0] == supervisor.EXIT
+    theirs.close()
+
+    goodbye.join(10)
+    assert server.ending_shown is greeted
 
 
 def test_main_reads_its_spec_from_stdin(monkeypatch) -> None:

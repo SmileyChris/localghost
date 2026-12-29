@@ -364,8 +364,8 @@ with `SIGKILL` after a ten second grace period, returning as soon as it exits;
 it reports an error and keeps
 the record if the process somehow survives. A session that exits on its own
 loses its bridge the next time localghost runs, and its record (with its log)
-stays until the project runs again or is forgotten. `localghost hub down`
-continues to control only the hub.
+stays until the project runs again or is forgotten, unless a terminal showed how
+it ended. `localghost hub down` continues to control only the hub.
 
 The app is available at `https://my-django-project.localhost`. Press Ctrl+C to
 stop it.
