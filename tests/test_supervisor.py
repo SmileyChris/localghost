@@ -179,7 +179,7 @@ class _Connection:
 
     def wait_for_exit(self) -> dict:
         self.wait_for(lambda c: c.exit is not None)
-        # As a terminal does once it knows, which is how the supervisor can tell.
+        self.socket.sendall(supervisor.control(supervisor.SHOWN))
         self.close()
         return self.exit
 
@@ -363,7 +363,7 @@ def test_an_application_ending_unattended_leaves_its_record_and_log(
     assert b"bye" in (tmp_path / "demo.log").read_bytes()
 
 
-@pytest.mark.parametrize("then", ["closed", "still paused"])
+@pytest.mark.parametrize("then", ["closed", "closed on macOS", "still paused"])
 def test_an_end_that_no_terminal_showed_leaves_the_record_and_log(
     supervised, tmp_path, monkeypatch, then
 ) -> None:
@@ -374,7 +374,10 @@ def test_an_end_that_no_terminal_showed_leaves_the_record_and_log(
     client = _Connection(path)
     client.leave_the_end_unread()
 
-    if then == "closed":
+    if then == "closed on macOS":
+        # Which doesn't say that anything was left unread.
+        client.wait_for(lambda c: c.exit is not None)
+    if then != "still paused":
         client.close()
 
     _eventually(lambda: not sessions.alive(session))
@@ -1105,6 +1108,7 @@ def test_the_status_alone_is_not_the_whole_end(server, greeted) -> None:
     goodbye.start()
 
     assert supervisor.FrameReader().feed(theirs.recv(65536))[0][0] == supervisor.EXIT
+    theirs.sendall(supervisor.control(supervisor.SHOWN))
     theirs.close()
 
     goodbye.join(10)

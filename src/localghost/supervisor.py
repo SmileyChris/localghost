@@ -43,6 +43,7 @@ HELLO = b"h"  # {"version", "rows", "cols"}
 INPUT = b"i"  # raw bytes for the application
 RESIZE = b"w"  # {"rows", "cols"}
 SIGNAL = b"s"  # {"signal": "SIGINT" or "SIGTERM"}, as if sent to the run
+SHOWN = b"d"  # {}, once it has shown all output and how the run ended
 # Frame types, supervisor to client.
 OUTPUT = b"o"  # raw bytes from the application
 EXIT = b"x"  # {"status", "message"}
@@ -355,9 +356,9 @@ class _Server:
     def _say_goodbye(self) -> None:
         """Tell each client how the run ended, and wait for one to have shown it.
 
-        A client hangs up as soon as it has read that. Having sent it isn't enough:
-        all of it can sit unread in the socket of a terminal that is paused, and is
-        lost if that is closed.
+        Having sent it isn't enough: all of it can sit unread in the socket of a
+        terminal that is paused, and is lost if that is closed. Nor is a client that
+        hangs up, as only Linux tells whether it had read everything.
         """
         # From here on there is no run to join, nor to leave going.
         self._listener.close()
@@ -381,18 +382,18 @@ class _Server:
                     self._see_off(self._clients[connection])
 
     def _see_off(self, client: _Client) -> None:
-        """Note whether a client that hangs up had read all it was to be sent."""
+        """Hear whether a client has shown the end; the rest comes too late."""
         try:
-            if client.connection.recv(_READ_BYTES):
-                # Typed too late for the application.
-                return
-            self.ending_shown |= client.greeted and not client.backlog
+            data = client.connection.recv(_READ_BYTES)
+            frames = client.reader.feed(data)
         except BlockingIOError:
             return
-        except OSError:
-            # Which is how Linux reports that something was left unread.
-            pass
-        self._drop(client)
+        except (OSError, ValueError):
+            data = b""
+        if not data:
+            self._drop(client)
+        elif client.greeted:
+            self.ending_shown |= any(kind == SHOWN for kind, _ in frames)
 
 
 def _take_terminal() -> None:

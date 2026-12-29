@@ -234,12 +234,14 @@ def test_output_is_shown_and_an_exit_ends_with_its_status(
                 supervisor.control(supervisor.EXIT, status=3, message="why")
             )
 
-    client, _ = _pair(script)
+    client, fake = _pair(script)
 
     outcome = _finished(_relay_in_background(client))
 
     assert outcome == attach.Outcome(3, "why")
     assert b"from the app" in terminal.shown()
+    # Which lets the supervisor forget the run.
+    _eventually(lambda: fake.kinds(supervisor.SHOWN))
 
 
 def test_a_refusal_is_reported(terminal, no_signal_handlers) -> None:

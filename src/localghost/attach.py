@@ -227,6 +227,7 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
                     if kind == supervisor.OUTPUT:
                         _write_all(stdout, payload)
                     elif kind == supervisor.EXIT:
+                        send(supervisor.control(supervisor.SHOWN))
                         ended = json.loads(payload)
                         return Outcome(ended["status"], ended["message"])
                     elif kind == supervisor.REFUSED:
