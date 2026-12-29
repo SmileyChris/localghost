@@ -131,6 +131,13 @@ def _set_size(descriptor: int, rows: int, cols: int) -> None:
     )
 
 
+def _let_go(terminal: int) -> None:
+    """Undo Ctrl+S, which holds up everything that is written to `terminal`."""
+    # Linux only starts again what was stopped in the same way.
+    termios.tcflow(terminal, termios.TCOOFF)
+    termios.tcflow(terminal, termios.TCOON)
+
+
 class _Client:
     def __init__(self, connection: socket.socket) -> None:
         self.connection = connection
@@ -145,6 +152,7 @@ class _Server:
     def __init__(
         self,
         master: int,
+        terminal: int,
         listener: socket.socket,
         log: Path,
         session_id: str,
@@ -152,6 +160,7 @@ class _Server:
     ) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._master = master
+        self._terminal = terminal
         self._listener = listener
         self._log_path = log
         self._log = log.open("ab")
@@ -317,6 +326,8 @@ class _Server:
         client.connection.close()
         if not self._clients and self._result is None:
             self._mark_detached(True)
+            # Nobody is there to press Ctrl+Q.
+            _let_go(self._terminal)
 
     def _mark_detached(self, detached: bool) -> None:
         sessions.mark_detached(self._session_id, detached)
@@ -393,7 +404,7 @@ def serve(spec: dict[str, object]) -> int:
     os.chmod(socket_path, 0o600)
     listener.listen()
     server = _Server(
-        master, listener, Path(spec["log"]), spec["session"], plan.name
+        master, terminal, listener, Path(spec["log"]), spec["session"], plan.name
     )
     # Everything this process says goes where the application's output goes, so
     # hub and bridge progress reach the terminal and the log the same way.
@@ -406,10 +417,19 @@ def serve(spec: dict[str, object]) -> int:
     # A failure to start has only the first client to tell; don't outrun it.
     server.greeted.wait(_FIRST_CLIENT_SECONDS)
 
+    class Application(subprocess.Popen):
+        def wait(self, timeout: float | None = None) -> int:
+            try:
+                return super().wait(timeout)
+            finally:
+                # It has ended or is asked to. What is said about that goes to
+                # the same terminal, and must not wait for Ctrl+Q.
+                _let_go(terminal)
+
     def spawn(
         launch: list[str], *, cwd: Path, env: dict[str, str]
     ) -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
+        return Application(
             launch,
             cwd=cwd,
             env=env,

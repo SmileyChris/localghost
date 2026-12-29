@@ -61,6 +61,10 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took 15 seconds,
   said that the session did not stop, though it had, and exited 1.
+- Ctrl+S no longer keeps a run from ending, or an application from going on once
+  it is left. Ctrl+C hung until Ctrl+Q was pressed, and `localghost sessions stop`
+  took ten seconds and said that the session did not stop. An application left
+  with Ctrl+Z, or by closing its terminal, stopped at the next thing it printed.
 - `localghost sessions attach` says that a run has ended when it comes a moment
   too late for it. It said that it could not reach the background process, and
   named a missing file.

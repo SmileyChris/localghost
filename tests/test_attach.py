@@ -267,7 +267,9 @@ def printing(tmp_path):
     listener.bind(path)
     listener.listen()
     master, application = os.openpty()
-    server = supervisor._Server(master, listener, tmp_path / "demo.log", "id", "demo")
+    server = supervisor._Server(
+        master, application, listener, tmp_path / "demo.log", "id", "demo"
+    )
     server.start()
     yield path, application, server
     server.finish(0, None)

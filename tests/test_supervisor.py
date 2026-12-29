@@ -390,6 +390,54 @@ def test_its_record_is_settled_before_its_socket_goes(supervised, tmp_path) -> N
     assert sessions.read(session.id).pid is None
 
 
+def _hold_up(client: _Connection, log: Path) -> None:
+    """Press Ctrl+S, and wait until nothing more is printed."""
+    client.socket.sendall(supervisor.frame(supervisor.INPUT, b"\x13"))
+    before = None
+    while before != (now := log.stat().st_size):
+        before = now
+        time.sleep(0.3)
+
+
+@pytest.mark.parametrize("ending", ["asked to", "by itself"])
+def test_ctrl_s_does_not_hold_up_the_end_of_a_run(
+    supervised, tmp_path, ending
+) -> None:
+    """What is said about removing the route goes to the application's terminal."""
+    lasts = 2 if ending == "by itself" else 30
+    app = f"import time; print('READY', flush=True); time.sleep({lasts})"
+    path, session = supervised(
+        _plan(tmp_path, (sys.executable, "-c", app)),
+        teardown=lambda: os.write(1, b"Removed\n"),
+    )
+    client = _Connection(path)
+    client.wait_for_output(b"READY")
+    _hold_up(client, tmp_path / "demo.log")
+
+    if ending == "asked to":
+        client.send_signal("SIGINT")
+
+    client.wait_for_exit()
+
+
+def test_ctrl_s_does_not_outlast_the_terminal_it_was_pressed_in(
+    supervised, tmp_path
+) -> None:
+    """The application stopped at the next thing it printed, with nobody there
+    to press Ctrl+Q."""
+    app = "import time\nwhile True: print('.', flush=True); time.sleep(0.01)"
+    path, session = supervised(_plan(tmp_path, (sys.executable, "-c", app)))
+    log = tmp_path / "demo.log"
+    client = _Connection(path)
+    client.wait_for_output(b".")
+    _hold_up(client, log)
+    held = log.stat().st_size
+
+    client.close()
+
+    _eventually(lambda: log.stat().st_size > held + 100)
+
+
 @pytest.mark.parametrize("told", [False, True])
 def test_only_one_that_was_told_to_stop_can_be_restored(
     supervised, tmp_path, monkeypatch, told
@@ -733,7 +781,9 @@ def server(tmp_path):
     """A server that nothing is driving, so each path can be taken directly."""
     master, terminal = os.openpty()
     listener = socket.socket(socket.AF_UNIX)
-    built = supervisor._Server(master, listener, tmp_path / "demo.log", "id", "demo")
+    built = supervisor._Server(
+        master, terminal, listener, tmp_path / "demo.log", "id", "demo"
+    )
     yield built
     listener.close()
     os.close(master)
