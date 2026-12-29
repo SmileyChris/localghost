@@ -23,7 +23,7 @@ from localghost.cli import cli
 
 # Reports what it can see of its terminal, echoes a line, and reports signals.
 _APP = r"""
-import os, signal, sys, time, fcntl, termios, struct
+import os, select, signal, sys, time, fcntl, termios, struct
 def report(signum, frame):
     # A print would fail inside the one that this may have interrupted.
     os.write(1, f"SIGNAL {signal.Signals(signum).name}\n".encode())
@@ -34,6 +34,9 @@ for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGWINCH):
 size = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
 os.close(os.open("/dev/tty", os.O_RDWR))
 print("TTY", sys.stdout.isatty(), "SIZE", size[0], size[1], "CTTY ok", flush=True)
+# Python sleeps through a signal that comes just before a wait without an end.
+while not select.select([0], [], [], 0.1)[0]:
+    pass
 print("GOT", sys.stdin.readline().strip(), flush=True)
 time.sleep(30)
 """
