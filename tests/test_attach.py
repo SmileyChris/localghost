@@ -197,6 +197,20 @@ def test_typing_reaches_the_application_except_the_two_keys(
     _finished(result)
 
 
+def test_what_came_before_ctrl_z_is_passed_on(
+    terminal, no_signal_handlers, running
+) -> None:
+    client, fake = _pair()
+    result = _relay_in_background(client, running)
+    _eventually(lambda: fake.kinds(supervisor.HELLO))
+
+    terminal.press(b"ab\x03\x1a")
+
+    assert _finished(result).status is None
+    _eventually(lambda: fake.kinds(supervisor.SIGNAL))
+    assert b"".join(fake.kinds(supervisor.INPUT)) == b"ab"
+
+
 def test_a_resize_is_passed_on(terminal, no_signal_handlers, running) -> None:
     client, fake = _pair()
     result = _relay_in_background(client, running)

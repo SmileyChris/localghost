@@ -178,6 +178,7 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
             connection.sendall(data)
 
     reader = supervisor.FrameReader()
+    leaving = False
     saved = termios.tcgetattr(stdin)
     tty.setraw(stdin, termios.TCSADRAIN)
     try:
@@ -192,6 +193,8 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
         while True:
             while requested:
                 send(supervisor.control(supervisor.SIGNAL, signal=requested.pop(0)))
+            if leaving:
+                return Outcome(None)
             current = _terminal_rows_cols(bar)
             if current != size:
                 size = current
@@ -204,15 +207,18 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
                 forward = bytearray()
                 for byte in typed:
                     if byte == _CTRL_Z:
-                        if _still_going(session):
-                            return Outcome(None)
-                        # The run is over, and how it ended is still to be read.
+                        # Or the run is over, and how it ended is still to be read.
+                        leaving = _still_going(session)
+                        if leaving:
+                            break
                     elif byte == _CTRL_C:
                         requested.append("SIGINT")
                     else:
                         forward.append(byte)
                 if forward:
                     send(supervisor.frame(supervisor.INPUT, bytes(forward)))
+                if leaving:
+                    continue
             if connection in readable:
                 data = connection.recv(1 << 16)
                 if not data:

@@ -66,6 +66,11 @@ uses [Semantic Versioning](https://semver.org/).
 - Ctrl+C pressed twice by accident, or held down, no longer leaves the route of a
   run behind until the next command. The second one interrupted Docker as it was
   removing the route, or gave up on it right after force-quitting.
+- Pasting a lot into an application that isn't reading no longer freezes the run.
+  From some 14 kB on Linux, and less elsewhere, neither its output nor Ctrl+C got
+  through until it read. What is pasted now waits for it.
+- What you type or paste right before Ctrl+Z reaches the application. It could be
+  lost.
 - Ctrl+S no longer keeps a run from ending, or an application from going on once
   it is left. Ctrl+C hung until Ctrl+Q was pressed, and `localghost sessions stop`
   took ten seconds and said that the session did not stop. An application left

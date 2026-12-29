@@ -1,5 +1,7 @@
 """The supervisor: a real pseudo-terminal, socket, and application, no Docker."""
 
+import errno
+import hashlib
 import io
 import json
 import os
@@ -225,6 +227,35 @@ def test_input_reaches_the_application(supervised) -> None:
     client.socket.sendall(supervisor.frame(supervisor.INPUT, b"hello\n"))
 
     client.wait_for_output(b"GOT hello")
+
+
+def test_a_paste_waits_for_an_application_that_is_not_reading(
+    supervised, tmp_path
+) -> None:
+    """More than its terminal has room for held up everything else, such as its
+    output and Ctrl+C."""
+    pasted = b"".join(b"%06d " % number for number in range(20_000))
+    app = (
+        "import hashlib, os, sys, time, tty\n"
+        "tty.setraw(0); print('READY', flush=True)\n"
+        "while not os.path.exists(sys.argv[1]):\n"
+        "    print('.', flush=True); time.sleep(0.01)\n"
+        "got = b''\n"
+        "while len(got) < int(sys.argv[2]): got += os.read(0, 65536)\n"
+        "print(hashlib.sha256(got).hexdigest(), flush=True)"
+    )
+    enough = tmp_path / "enough"
+    command = (sys.executable, "-c", app, str(enough), str(len(pasted)))
+    path, _ = supervised(_plan(tmp_path, command))
+    client = _Connection(path)
+    client.wait_for_output(b"READY")
+
+    client.socket.sendall(supervisor.frame(supervisor.INPUT, pasted))
+
+    printed = client.output.count(b".")
+    client.wait_for(lambda c: c.output.count(b".") > printed + 50)
+    enough.touch()
+    client.wait_for_output(hashlib.sha256(pasted).hexdigest().encode())
 
 
 def test_resizing_reaches_the_application(supervised) -> None:
@@ -936,6 +967,24 @@ def test_a_client_leaving_as_the_application_prints_does_not_end_the_run(
         os.close(descriptor)
 
 
+def test_what_is_typed_before_leaving_arrives_even_as_the_application_prints(
+    server, tmp_path
+) -> None:
+    """Sending it the output found it gone, so what it had sent was never read."""
+    server._listener.bind(str(tmp_path / "demo.sock"))
+    server._listener.listen()
+    os.write(server._terminal, b"working")
+    theirs, client = _client_of(server)
+    theirs.sendall(supervisor.frame(supervisor.INPUT, b"yes\n"))
+    theirs.close()
+    server.finish(0, None)
+
+    server._loop()
+
+    assert select.select([server._terminal], [], [], 0)[0]
+    assert os.read(server._terminal, 100) == b"yes\n"
+
+
 def test_a_full_socket_keeps_output_for_later(server) -> None:
     theirs, client = _client_of(server)
     while True:
@@ -947,6 +996,24 @@ def test_a_full_socket_keeps_output_for_later(server) -> None:
     server._send(client, b"later")
 
     assert bytes(client.backlog) == b"later"
+    theirs.close()
+
+
+def test_a_client_that_misses_some_of_the_output_is_dropped(server) -> None:
+    """It says then that it was detached, where a gap would go unnoticed."""
+
+    class OutOfMemory(socket.socket):
+        def send(self, *_: object) -> int:
+            raise OSError(errno.ENOBUFS, "No buffer space available")
+
+    theirs, ours = socket.socketpair()
+    connection = OutOfMemory(fileno=ours.detach())
+    server._clients[connection] = client = supervisor._Client(connection)
+
+    server._send(client, b"output")
+
+    assert connection not in server._clients
+    assert theirs.recv(1) == b""
     theirs.close()
 
 

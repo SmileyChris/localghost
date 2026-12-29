@@ -168,6 +168,9 @@ class _Server:
         self._name = name
         self._clients: dict[socket.socket, _Client] = {}
         self._replay = bytearray()
+        # What the application's terminal has no room for until it reads.
+        self._typed = bytearray()
+        os.set_blocking(master, False)
         self._result: dict[str, object] | None = None
         self._wake_read, self._wake_write = os.pipe()
         self.attached_at_exit = False
@@ -198,6 +201,8 @@ class _Server:
         while True:
             readers = [self._master, self._listener, self._wake_read, *self._clients]
             writers = [c for c, item in self._clients.items() if item.backlog]
+            if self._typed:
+                writers.append(self._master)
             timeout = _DRAIN_SECONDS if self._result else None
             readable, writable, _ = select.select(readers, writers, [], timeout)
             for source in readable:
@@ -208,11 +213,13 @@ class _Server:
                 elif source == self._wake_read:
                     os.read(self._wake_read, 64)
                 elif source in self._clients:
-                    # Not one that sending it the output above found gone.
+                    # Not one that was dropped above, too far behind the output.
                     self._read_client(source)
-            for connection in writable:
-                if connection in self._clients:
-                    self._flush(self._clients[connection])
+            for target in writable:
+                if target == self._master:
+                    self._type()
+                elif target in self._clients:
+                    self._flush(self._clients[target])
             if self._result and self._master not in readable:
                 self._say_goodbye()
                 return
@@ -265,7 +272,8 @@ class _Server:
 
     def _handle(self, client: _Client, kind: bytes, payload: bytes) -> None:
         if kind == INPUT:
-            self._type(payload)
+            self._typed += payload
+            self._type()
             return
         fields = json.loads(payload)
         if kind == HELLO:
@@ -295,9 +303,15 @@ class _Server:
             # including the grace period before a repeat force-quits.
             os.kill(os.getpid(), getattr(signal, fields["signal"]))
 
-    def _type(self, data: bytes) -> None:
-        with contextlib.suppress(OSError):
-            os.write(self._master, data)
+    def _type(self) -> None:
+        """Pass on what there is room for, as waiting here would stop all else."""
+        try:
+            typed = os.write(self._master, self._typed)
+        except BlockingIOError:
+            return
+        except OSError:
+            typed = len(self._typed)
+        del self._typed[:typed]
 
     def _replayable(self) -> bytes:
         replay = bytes(self._replay)
@@ -318,6 +332,9 @@ class _Server:
             sent = client.connection.send(client.backlog)
         except BlockingIOError:
             return
+        except ConnectionError:
+            # It has gone, but what it sent before that is still to be read.
+            sent = len(client.backlog)
         except OSError:
             self._drop(client)
             return
