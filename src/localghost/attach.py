@@ -7,6 +7,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -14,6 +15,7 @@ import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 from collections.abc import Callable
@@ -55,6 +57,20 @@ _CTRL_Z = 0x1a
 _POLL_SECONDS = 0.1
 _CONNECT_SECONDS = 15.0
 _HANG_UP_SECONDS = 0.1
+_CHUNK_BYTES = 1 << 16
+# The most that is held for a paused terminal. One further behind is detached.
+_BEHIND_BYTES = 1 << 21
+# How long to wait for the bar, which is stuck half drawn on a paused terminal.
+_BAR_SECONDS = 0.01
+# How long the bar waits for a string to end. Binary output can begin one by chance,
+# and a terminal then hides all that follows, until something else is drawn.
+_STRING_SECONDS = 1.0
+# A sequence that has yet to end, as for a colour, or for a title or a link. The
+# groups, after its first byte, are what it takes to tell where it does.
+_SEQUENCE = re.compile(rb"\x1b(?:(\[)[ -?]*|([]P^_X])[^\x07\x1b]*(\x1b?)|([ -/]*))\Z")
+_CHARACTER = re.compile(
+    rb"(?:[\xc2-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf4][\x80-\xbf]{0,2})\Z"
+)
 _FOLLOW_SECONDS = 0.1
 _TAIL_LINES = 40
 
@@ -118,10 +134,10 @@ def _still_going(session: Session) -> bool:
 
 
 def _hung_up(session: Session) -> Outcome:
-    """The supervisor closed the connection without saying how the run ended.
+    """The connection was closed before it was said how the run ended.
 
-    While it still listens, that can only be because this terminal fell too far
-    behind.
+    While the supervisor still listens, that can only be because this terminal
+    fell too far behind.
 
     Otherwise the run is over, and nothing says how: it ended or was stopped
     since this terminal fell behind, or the supervisor was killed. An application
@@ -148,7 +164,22 @@ def _ended(session: Session) -> str:
     return message
 
 
-def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome:
+def _unfinished(shown: bytes) -> bytes:
+    """What the end of `shown` has of a sequence or a character that goes on.
+
+    Enough of it to be put before what comes next, however much that has been.
+    """
+    # Before the last escape, there can be the start of a string that it ends.
+    before = shown.rfind(b"\x1b", 0, shown.rfind(b"\x1b"))
+    if sequence := _SEQUENCE.search(shown, max(before, 0)):
+        return b"\x1b" + b"".join(part or b"" for part in sequence.groups())
+    character = _CHARACTER.search(shown[-3:])
+    return character.group() if character else b""
+
+
+def _relay(
+    connection: socket.socket, session: Session, *, bar: statusbar._Bar | None
+) -> Outcome:
     """Join the terminal to the supervisor until the run ends or the user leaves.
 
     The terminal is raw, so the application's own terminal decides what keys
@@ -156,8 +187,7 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
     never did: it stops the run, whose whole process group gets the signal.
     """
     stdin = sys.stdin.fileno()
-    stdout = sys.stdout.fileno()
-    size = _terminal_rows_cols(bar)
+    size = _terminal_rows_cols(bar is not None)
     sys.stdout.flush()
     sys.stderr.flush()
     # Signals from elsewhere mean what they did: `kill` on the run ends the run.
@@ -174,11 +204,23 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
 
     def send(data: bytes) -> None:
         # With nobody left to take it, what they sent first is still to be read.
-        with contextlib.suppress(ConnectionError):
+        with contextlib.suppress(OSError):
             connection.sendall(data)
 
     reader = supervisor.FrameReader()
+    # What the terminal has yet to take. Reading goes on while it is paused, as a
+    # supervisor whose run has ended waits only briefly for that.
+    unshown = bytearray()
+    # A terminal that can't keep up takes only a part of what it is given. The bar
+    # isn't drawn while that ends inside a sequence, which it would break.
+    drawing = bar.drawing if bar else threading.Lock()
+    kept_out = False
+    inside = b""
+    begun = 0.0
+    ended: Outcome | None = None
+    hung_up = False
     leaving = False
+    terminal = _without_waiting(sys.stdout.fileno())
     saved = termios.tcgetattr(stdin)
     tty.setraw(stdin, termios.TCSADRAIN)
     try:
@@ -195,11 +237,21 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
                 send(supervisor.control(supervisor.SIGNAL, signal=requested.pop(0)))
             if leaving:
                 return Outcome(None)
-            current = _terminal_rows_cols(bar)
+            if ended and not unshown:
+                send(supervisor.control(supervisor.SHOWN))
+                return ended
+            if hung_up and not unshown:
+                return _hung_up(session)
+            current = _terminal_rows_cols(bar is not None)
             if current != size:
                 size = current
                 send(supervisor.control(supervisor.RESIZE, rows=size[0], cols=size[1]))
-            readable, _, _ = select.select([stdin, connection], [], [], _POLL_SECONDS)
+            readable, writable, _ = select.select(
+                [stdin] if ended or hung_up else [stdin, connection],
+                [terminal] if unshown else [],
+                [],
+                _POLL_SECONDS,
+            )
             if stdin in readable:
                 typed = os.read(stdin, 4096)
                 if not typed:
@@ -219,21 +271,45 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
                     send(supervisor.frame(supervisor.INPUT, bytes(forward)))
                 if leaving:
                     continue
+            if writable and not kept_out:
+                kept_out = drawing.acquire(timeout=_BAR_SECONDS)
+            if writable and kept_out:
+                with contextlib.suppress(BlockingIOError):
+                    taken = os.write(terminal, unshown[:_CHUNK_BYTES])
+                    shown = unshown[:taken]
+                    del unshown[:taken]
+                    inside = _unfinished(inside + shown)
+                    if b"\x1b" in shown:
+                        begun = time.monotonic()
+                    # Without one, this is still the same string. The rest of it can
+                    # be in `unshown`, if the terminal was paused.
+                    elif (
+                        inside.startswith(b"\x1b")
+                        and not unshown
+                        and time.monotonic() - begun > _STRING_SECONDS
+                    ):
+                        inside = b""
+            # One that nothing comes after may never end.
+            if kept_out and not (inside and (unshown or readable or writable)):
+                drawing.release()
+                kept_out = False
             if connection in readable:
-                data = connection.recv(1 << 16)
-                if not data:
-                    return _hung_up(session)
+                try:
+                    data = connection.recv(_CHUNK_BYTES)
+                except ConnectionError:
+                    data = b""
+                hung_up = not data
                 for kind, payload in reader.feed(data):
                     if kind == supervisor.OUTPUT:
-                        _write_all(stdout, payload)
+                        unshown += payload
                     elif kind == supervisor.EXIT:
-                        send(supervisor.control(supervisor.SHOWN))
-                        ended = json.loads(payload)
-                        return Outcome(ended["status"], ended["message"])
+                        how = json.loads(payload)
+                        ended = Outcome(how["status"], how["message"])
                     elif kind == supervisor.REFUSED:
                         return Outcome(1, json.loads(payload)["message"])
-    except ConnectionError:
-        return _hung_up(session)
+                if len(unshown) > _BEHIND_BYTES and not ended:
+                    connection.close()
+                    hung_up = True
     except OSError:
         # The terminal went away.
         return Outcome(None)
@@ -242,7 +318,24 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
             termios.tcsetattr(stdin, termios.TCSADRAIN, saved)
         for signum, handler in previous.items():
             signal.signal(signum, handler)
+        if kept_out:
+            drawing.release()
+        os.close(terminal)
         connection.close()
+
+
+def _without_waiting(terminal: int) -> int:
+    """The same terminal, opened again so that writing to it doesn't wait for it.
+
+    Setting that on the descriptor itself would set it for the shell as well.
+    """
+    try:
+        return os.open(
+            os.ttyname(terminal), os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK
+        )
+    except OSError:
+        # Out of reach, as it can be after `su` or in a container. Then it waits.
+        return os.dup(terminal)
 
 
 def _write_all(descriptor: int, data: bytes) -> None:
@@ -285,7 +378,6 @@ def run_supervised(
     status_bar: bool,
 ) -> Outcome:
     """Start `plan` under a supervisor and attach this terminal to it."""
-    bar = statusbar.supported(sys.stdout, enabled=status_bar)
     with statusbar.pinned(
         public_origin,
         secondary_url=secondary_origin,
@@ -294,6 +386,7 @@ def run_supervised(
         message="starting hub",
         detachable=True,
     ) as pinned:
+        bar = pinned if isinstance(pinned, statusbar._Bar) else None
         old_handlers = _install_termination_handlers()
         try:
             start_proxy()
@@ -306,7 +399,7 @@ def run_supervised(
         log.parent.mkdir(parents=True, exist_ok=True)
         supervisor.rotate_log(log)
         path = socket_path_for(plan.name)
-        rows, cols = _terminal_rows_cols(bar)
+        rows, cols = _terminal_rows_cols(bar is not None)
         with log.open("ab") as handle:
             # Its output moves to the pseudo-terminal once it is up; until then
             # a failure to start at all lands here, for `_connect` to report.
@@ -370,14 +463,14 @@ def attach(
             raise click.ClickException(message) from exc
     else:
         connection = None
-    bar = statusbar.supported(sys.stdout)
     with statusbar.pinned(
         public_origin,
         secondary_url=secondary_origin,
         probe=_readiness_probe(session.port, session.isolated),
         detachable=True,
-    ):
+    ) as pinned:
         if connection is not None:
+            bar = pinned if isinstance(pinned, statusbar._Bar) else None
             return _relay(connection, session, bar=bar)
         return _follow_log(session)
 

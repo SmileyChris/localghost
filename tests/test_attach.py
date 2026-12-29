@@ -5,6 +5,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -108,7 +109,7 @@ def _pair(script=lambda *a: None) -> tuple[socket.socket, _FakeSupervisor]:
     return client, fake
 
 
-def _relay_in_background(client, session=None, bar=False) -> dict:
+def _relay_in_background(client, session=None, bar=None) -> dict:
     """Run the relay on a thread; handlers are stubbed as only main can set them."""
     result: dict = {}
 
@@ -119,6 +120,10 @@ def _relay_in_background(client, session=None, bar=False) -> dict:
     result["thread"] = thread
     thread.start()
     return result
+
+
+def _bar(terminal) -> statusbar._Bar:
+    return statusbar._Bar("http://demo.localhost", terminal.stdout, None)
 
 
 @pytest.fixture
@@ -169,7 +174,7 @@ def test_hello_says_the_version_and_a_row_short_of_the_terminal_under_a_bar(
     terminal, no_signal_handlers, running
 ) -> None:
     client, fake = _pair()
-    result = _relay_in_background(client, running, bar=True)
+    result = _relay_in_background(client, running, bar=_bar(terminal))
     _eventually(lambda: fake.kinds(supervisor.HELLO))
 
     hello = json.loads(fake.kinds(supervisor.HELLO)[0])
@@ -242,6 +247,148 @@ def test_output_is_shown_and_an_exit_ends_with_its_status(
     assert b"from the app" in terminal.shown()
     # Which lets the supervisor forget the run.
     _eventually(lambda: fake.kinds(supervisor.SHOWN))
+
+
+# A line of output, in parts that something else can be written between.
+_PARTS = [
+    part.encode()
+    for part in (
+        *("\x1b[38;2;120;200;80m", "c", "a", "f", "é", "\x1b[0m", " ", "🙂"),
+        *("\x1b]8;;http://demo.localhost/a/longer/path\x1b\\", "a", "\x1b]8;;\x07"),
+        *("\x1b(B", "\x1b=", "→", "\r", "\n"),
+    )
+]
+_LINE = b"".join(_PARTS)
+_BETWEEN_PARTS = {len(b"".join(_PARTS[:count])) for count in range(len(_PARTS) + 1)}
+
+
+def test_what_ends_part_way_through_a_sequence_or_a_character_is_known() -> None:
+    begun = b""
+    for end in range(1, len(_LINE) + 1):
+        # The same whether it came all at once or byte by byte.
+        begun = attach._unfinished(begun + _LINE[end - 1 : end])
+        for start in (begun, attach._unfinished(_LINE + _LINE[:end])):
+            assert bool(start) == (end not in _BETWEEN_PARTS), _LINE[:end]
+
+
+@pytest.mark.parametrize("line", [_LINE, "é→🙂".encode()], ids=["both", "characters"])
+@pytest.mark.parametrize("at_once", [5000, 101])
+def test_the_bar_is_not_drawn_in_the_middle_of_a_sequence_or_a_character(
+    terminal, no_signal_handlers, running, line, at_once
+) -> None:
+    """A terminal that can't keep up takes only a part of what is written to it. The
+    bar was drawn right there, which showed the rest of a colour as text."""
+    printed = line * (at_once * 100 // len(line))
+
+    def print_a_lot(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            for start in range(0, len(printed), at_once):
+                part = printed[start : start + at_once]
+                connection.sendall(supervisor.frame(supervisor.OUTPUT, part))
+                time.sleep(0.001)
+            connection.sendall(
+                supervisor.control(supervisor.EXIT, status=0, message=None)
+            )
+
+    bar = _bar(terminal)
+    client, _ = _pair(print_a_lot)
+    result = _relay_in_background(client, running, bar=bar)
+
+    def draw() -> None:
+        while result["thread"].is_alive():
+            bar.draw()
+
+    threading.Thread(target=draw, daemon=True).start()
+    shown = _resumed(terminal, result)
+
+    assert _finished(result) == attach.Outcome(0)
+    output, *rest = re.split(rb"\x1b7.*?\x1b8", shown, flags=re.DOTALL)
+    drawn_inside = []
+    for part in rest:
+        if attach._unfinished(output[-2 * len(_LINE) :]):
+            drawn_inside.append(output[-20:])
+        output += part
+    assert output == printed
+    assert len(rest) > 20 and not drawn_inside
+
+
+def test_a_sequence_that_never_ends_does_not_hold_up_the_bar(
+    terminal, no_signal_handlers, running
+) -> None:
+    def script(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            connection.sendall(supervisor.frame(supervisor.OUTPUT, b"\x1b[3"))
+
+    bar = _bar(terminal)
+    client, _ = _pair(script)
+    result = _relay_in_background(client, running, bar=bar)
+    shown = b""
+    while not shown:
+        shown = terminal.shown(0.02)
+
+    drawing = threading.Thread(target=bar.draw, daemon=True)
+    drawing.start()
+    drawing.join(5)
+
+    assert not drawing.is_alive()
+    assert shown == b"\x1b[3" and b"demo.localhost" in terminal.shown()
+    terminal.press(b"\x1a")
+    _finished(result)
+
+
+def test_a_string_that_never_ends_does_not_hold_up_the_bar(
+    terminal, no_signal_handlers, running, monkeypatch
+) -> None:
+    """Binary output can begin one. A terminal then shows nothing of what follows,
+    until the bar is drawn."""
+    monkeypatch.setattr(attach, "_STRING_SECONDS", 0.2)
+    over = threading.Event()
+
+    def print_on(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            connection.sendall(supervisor.frame(supervisor.OUTPUT, b"\x1b]"))
+            while not over.wait(0.01):
+                connection.sendall(supervisor.frame(supervisor.OUTPUT, b"a line\r\n"))
+
+    bar = _bar(terminal)
+    client, _ = _pair(print_on)
+    result = _relay_in_background(client, running, bar=bar)
+    while not terminal.shown(0.02):
+        pass
+
+    drawing = threading.Thread(target=bar.draw, daemon=True)
+    drawing.start()
+    drawing.join(5)
+    over.set()
+
+    assert not drawing.is_alive()
+    assert b"demo.localhost" in terminal.shown()
+    terminal.press(b"\x1a")
+    _finished(result)
+
+
+def test_a_long_string_is_not_broken_by_the_bar_after_a_pause(
+    terminal, no_signal_handlers, running, monkeypatch
+) -> None:
+    monkeypatch.setattr(attach, "_STRING_SECONDS", 0.1)
+    image = b"\x1b]1337;File=:" + b"A" * 200_000 + b"\x07"
+
+    def print_it(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            connection.sendall(supervisor.frame(supervisor.OUTPUT, image))
+            connection.sendall(
+                supervisor.control(supervisor.EXIT, status=0, message=None)
+            )
+
+    bar = _bar(terminal)
+    client, _ = _pair(print_it)
+    result = _relay_in_background(client, running, bar=bar)
+    _eventually(lambda: select.select([terminal.user], [], [], 0)[0])
+    threading.Thread(target=bar.draw, daemon=True).start()
+    time.sleep(0.3)
+
+    assert image in _resumed(terminal, result)
+    assert _finished(result) == attach.Outcome(0)
 
 
 def test_a_refusal_is_reported(terminal, no_signal_handlers) -> None:
@@ -320,8 +467,8 @@ def test_a_terminal_too_far_behind_is_told_why_it_was_detached(
     path, application, _ = printing
     result = _relay_in_background(_connected(path), _session(tmp_path, socket=path))
 
-    # More than the supervisor holds back, and nothing reads the terminal yet.
-    for _ in range(2 * supervisor._CLIENT_BACKLOG // 4096):
+    # More than is held for it, and nothing reads the terminal yet.
+    for _ in range(2 * attach._BEHIND_BYTES // 4096):
         os.write(application, b"x" * 4096)
     terminal.press(key)
     _resumed(terminal, result)
@@ -362,6 +509,73 @@ def test_nothing_done_after_the_end_hides_it(
 
     assert _finished(result) == attach.Outcome(3)
     assert shown.endswith(b"the reason")
+
+
+def test_a_paused_terminal_loses_nothing_that_came_line_by_line(
+    terminal, no_signal_handlers, tmp_path
+) -> None:
+    """The connection holds only 13 kB of that on Linux, and a supervisor whose
+    run has ended waits two seconds for the rest to be taken."""
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"), pid=None)
+    client, server = socket.socketpair()
+    server.settimeout(2)
+    result = _relay_in_background(client, session)
+    server.recv(65536)
+    lines = [b"line %05d\r\n" % number for number in range(30_000)]
+    for line in lines:
+        server.sendall(supervisor.frame(supervisor.OUTPUT, line))
+    server.sendall(supervisor.control(supervisor.EXIT, status=3, message=None))
+    server.close()
+
+    shown = _resumed(terminal, result)
+
+    assert _finished(result) == attach.Outcome(3)
+    assert shown == b"".join(lines)
+
+
+def test_ctrl_c_is_passed_on_while_the_terminal_is_paused(
+    terminal, no_signal_handlers, running
+) -> None:
+    """It waited until the terminal had taken what was printed before it."""
+
+    def print_a_lot(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            connection.sendall(supervisor.frame(supervisor.OUTPUT, b"x" * 100_000))
+
+    client, fake = _pair(print_a_lot)
+    result = _relay_in_background(client, running)
+    _eventually(lambda: select.select([terminal.user], [], [], 0)[0])
+
+    terminal.press(b"\x03")
+
+    _eventually(lambda: fake.kinds(supervisor.SIGNAL))
+    # Nor does the shell get its terminal back in another state.
+    assert os.get_blocking(terminal.program)
+    terminal.press(b"\x1a")
+    _resumed(terminal, result)
+    assert _finished(result) == attach.Outcome(None)
+
+
+def test_a_terminal_that_cannot_be_opened_again_is_written_to_all_the_same(
+    terminal, no_signal_handlers, tmp_path, monkeypatch
+) -> None:
+    """It can be another user's after `su`, or out of reach in a container."""
+
+    def unknown(descriptor):
+        raise OSError(errno.ENODEV, "No such device")
+
+    monkeypatch.setattr(attach.os, "ttyname", unknown)
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"), pid=None)
+    client, server = socket.socketpair()
+    result = _relay_in_background(client, session)
+    server.sendall(supervisor.frame(supervisor.OUTPUT, b"x" * 50_000))
+    server.sendall(supervisor.control(supervisor.EXIT, status=3, message=None))
+
+    shown = _resumed(terminal, result)
+
+    server.close()
+    assert _finished(result) == attach.Outcome(3)
+    assert shown == b"x" * 50_000
 
 
 def test_ctrl_z_waits_for_an_end_that_is_on_its_way(
@@ -452,7 +666,7 @@ def test_a_key_that_finds_the_connection_closed_is_told_why_as_well(
     client = _connected(path)
     listener.accept()[0].close()
 
-    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=None)
 
     connected_again = select.select([listener], [], [], 0)[0]
     listener.close()
@@ -472,7 +686,7 @@ def test_a_supervisor_that_is_gone_is_not_blamed_on_the_terminal(
     listener.close()
     connection.close()
 
-    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=None)
 
     assert outcome == attach.Outcome(1, _ENDED)
 
@@ -489,7 +703,7 @@ def test_a_supervisor_that_is_going_is_not_blamed_on_the_terminal_either(
     listener.accept()[0].close()
     monkeypatch.setattr(attach.time, "sleep", lambda seconds: listener.close())
 
-    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=None)
 
     listener.close()
     assert outcome == attach.Outcome(1, _ENDED)
@@ -507,7 +721,7 @@ def test_a_signal_to_the_client_is_passed_on(terminal) -> None:
     client, fake = _pair(script)
 
     # On the main thread, where a signal handler can be installed.
-    outcome = attach._relay(client, None, bar=False)
+    outcome = attach._relay(client, None, bar=None)
 
     assert outcome.status == 143
     assert json.loads(fake.kinds(supervisor.SIGNAL)[0]) == {"signal": "SIGTERM"}
@@ -546,9 +760,11 @@ def _plan(tmp_path: Path) -> runner.RunPlan:
     return runner.RunPlan("demo", "custom", ("serve",), 1, "p", "", tmp_path)
 
 
+@pytest.mark.parametrize("status_bar", [False, True])
 def test_running_supervised_starts_records_and_relays(
-    terminal, tmp_path, monkeypatch
+    terminal, tmp_path, monkeypatch, status_bar
 ) -> None:
+    monkeypatch.setenv("TERM", "xterm")
     started: dict = {}
 
     class Process:
@@ -583,7 +799,7 @@ def test_running_supervised_starts_records_and_relays(
         log=tmp_path / "demo.log",
         public_origin="http://demo.localhost",
         secondary_origin=None,
-        status_bar=False,
+        status_bar=status_bar,
     )
 
     assert outcome.status is None and proxy == [True]
@@ -594,6 +810,7 @@ def test_running_supervised_starts_records_and_relays(
     assert (record.pid, record.detached) == (os.getpid(), False)
     assert record.socket and started["spec"]["session"] == record.id
     assert started["spec"]["socket"] == record.socket
+    # All of it, as there is no bar where the test's own output goes.
     assert (started["spec"]["rows"], started["spec"]["cols"]) == (30, 120)
 
 
@@ -657,6 +874,42 @@ def test_attaching_to_a_supervised_run_relays(
 
     listener.close()
     assert outcome.status == 7
+
+
+def test_attaching_goes_by_the_bar_that_is_drawn(
+    terminal, no_signal_handlers, tmp_path, monkeypatch
+) -> None:
+    """The window can have become too small for one since it was looked at."""
+    monkeypatch.setenv("TERM", "xterm")
+    path = str(tmp_path / "s.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+
+    def end(connection, kind, payload) -> None:
+        if kind == supervisor.HELLO:
+            connection.sendall(
+                supervisor.control(supervisor.EXIT, status=3, message=None)
+            )
+
+    fakes = []
+
+    def serve() -> None:
+        fakes.append(_FakeSupervisor(listener.accept()[0], end))
+        fakes[0].start()
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    # Where the test's own output goes there is no bar, whatever `terminal` has.
+    outcome = attach.attach(
+        _session(tmp_path, socket=path),
+        public_origin="http://demo.localhost",
+        secondary_origin=None,
+    )
+
+    listener.close()
+    assert outcome.status == 3
+    assert json.loads(fakes[0].kinds(supervisor.HELLO)[0])["rows"] == 30
 
 
 @pytest.mark.parametrize("on_record", [True, False])
@@ -881,7 +1134,7 @@ def test_a_closed_terminal_counts_as_leaving(terminal, no_signal_handlers) -> No
     result = None
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(attach.os, "read", read)
-        result = attach._relay(client, None, bar=False)
+        result = attach._relay(client, None, bar=None)
 
     assert result.status is None and reads
 
@@ -889,9 +1142,11 @@ def test_a_closed_terminal_counts_as_leaving(terminal, no_signal_handlers) -> No
 @contextlib.contextmanager
 def _unwritable(terminal):
     real_write = os.write
+    name = os.ttyname(terminal.program)
 
     def write(descriptor, data):
-        if descriptor == terminal.stdout.fileno():
+        # However it was opened.
+        if os.isatty(descriptor) and os.ttyname(descriptor) == name:
             raise OSError(errno.EIO, "Input/output error")
         return real_write(descriptor, data)
 
@@ -911,7 +1166,7 @@ def test_a_terminal_that_cannot_be_written_to_counts_as_leaving(
     client, _ = _pair(script)
 
     with _unwritable(terminal):
-        outcome = attach._relay(client, None, bar=False)
+        outcome = attach._relay(client, None, bar=None)
 
     assert outcome == attach.Outcome(None)
 
@@ -929,7 +1184,7 @@ def test_a_run_that_ended_is_reported_even_when_its_terminal_went_too(
     session = _session(tmp_path, socket=str(tmp_path / "gone.sock"))
 
     with _unwritable(terminal):
-        outcome = attach._relay(client, session, bar=False)
+        outcome = attach._relay(client, session, bar=None)
 
     other.close()
     assert outcome == attach.Outcome(1, _ENDED)

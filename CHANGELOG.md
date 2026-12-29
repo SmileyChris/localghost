@@ -31,10 +31,11 @@ uses [Semantic Versioning](https://semver.org/).
 - When a run ends while its terminal is too far behind to be told how, or its
   background process is killed, localghost says that it has ended and exits 1.
   It said that the application was still running, and exited 0.
-- A terminal that was paused as its run ended still shows the last of the output
-  and how the run ended after Ctrl+Z, another key or a resize. localghost said
-  that the application was still running, and exited 0. It did so for any
-  terminal while the route of an application that had ended was being removed.
+- A terminal that was paused as its run ended, or that can't keep up with it,
+  still shows up to 2 MB of output and how the run ended. localghost could leave
+  out the end, say that the application was still running, and exit 0, and always
+  did so after Ctrl+Z, another key or a resize. Ctrl+Z did that in any terminal
+  while the route of an application that had ended was being removed.
 - `sessions stop` waits until the hub has dropped the route, usually a tenth of a
   second. A request right after it could hang for 10 seconds or more, then get a
   502 or a 504.

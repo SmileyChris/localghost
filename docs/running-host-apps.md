@@ -315,7 +315,7 @@ it is already running. A foreground run is recorded and logged like any other, s
 another terminal.
 
 The application never waits for your terminal either. One that falls more than
-1 MB behind its output, because it was paused or its connection stalled, is
+2 MB behind its output, because it was paused or its connection stalled, is
 detached and told so. If the run ends in the meantime, the terminal still shows
 the rest of its output and how it ended. One that was too far behind for that,
 or whose background process was killed, is only told that the run has ended, and

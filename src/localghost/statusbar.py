@@ -273,7 +273,8 @@ class _Bar:
         self._probe = probe
         self._message = message
         self._note: str | None = None
-        self._lock = threading.Lock()
+        # Held while it is drawn, and by whoever is part way through a sequence.
+        self.drawing = threading.Lock()
         self._released = False
         self._stop = threading.Event()
         # Wakes the painter to resize or to stop. A queue of this kind is safe
@@ -292,7 +293,7 @@ class _Bar:
         # One write per repaint: the painter thread shares this descriptor
         # with the child process, and a small single write to a terminal is
         # not interleaved in practice.
-        with self._lock:
+        with self.drawing:
             if self._released:
                 # Another thread was about to draw as the run ended.
                 return
