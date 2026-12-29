@@ -59,6 +59,13 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took ten seconds,
   said that the session did not stop, though it had, and exited 1.
+- A second Ctrl+C in a terminal attached to an application started with
+  `--detach`, or to a forward, force-quits it, as it does in `run`. It ended in a
+  traceback and left the application running, and so did closing the terminal
+  while the application was being stopped.
+- Ctrl+C pressed twice by accident, or held down, no longer leaves the route of a
+  run behind until the next command. The second one interrupted Docker as it was
+  removing the route, or gave up on it right after force-quitting.
 - Ctrl+S no longer keeps a run from ending, or an application from going on once
   it is left. Ctrl+C hung until Ctrl+Q was pressed, and `localghost sessions stop`
   took ten seconds and said that the session did not stop. An application left

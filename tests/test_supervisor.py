@@ -88,7 +88,9 @@ def supervised(tmp_path, monkeypatch):
     """Fork a supervisor for a plan, with Docker and the port check stubbed."""
     children = []
 
-    def start(plan=None, *, teardown=lambda: None) -> tuple[str, sessions.Session]:
+    def start(
+        plan=None, *, setup=lambda: None, teardown=lambda: None
+    ) -> tuple[str, sessions.Session]:
         plan = plan or _plan(tmp_path)
         path = str(tmp_path / f"{len(children)}.sock")
         log = tmp_path / "demo.log"
@@ -106,7 +108,7 @@ def supervised(tmp_path, monkeypatch):
             status = 1
             try:
                 os.setsid()
-                monkeypatch.setattr(runner, "start_bridge", lambda plan: None)
+                monkeypatch.setattr(runner, "start_bridge", lambda plan: setup())
                 monkeypatch.setattr(runner, "stop_bridge", lambda plan: teardown())
                 monkeypatch.setattr(runner.ports, "port_available", lambda port: True)
                 monkeypatch.setattr(runner.ports, "loopback_only", lambda *a: None)
@@ -425,6 +427,26 @@ def test_ctrl_s_does_not_hold_up_the_end_of_a_run(
         enough.touch()
 
     client.wait_for_exit()
+
+
+def test_ctrl_s_does_not_hold_up_ctrl_c_before_the_application_starts(
+    supervised, tmp_path
+) -> None:
+    def say_what_docker_does() -> None:
+        while True:
+            os.write(1, b"Pulling\n")
+            time.sleep(0.01)
+
+    path, _ = supervised(
+        setup=say_what_docker_does, teardown=lambda: os.write(1, b"Removed\n")
+    )
+    client = _Connection(path)
+    client.wait_for_output(b"Pulling\r\n")
+    _hold_up(client, tmp_path / "demo.log")
+
+    client.send_signal("SIGINT")
+
+    assert client.wait_for_exit()["status"] == 128 + signal.SIGINT
 
 
 def test_ctrl_s_does_not_outlast_the_terminal_it_was_pressed_in(

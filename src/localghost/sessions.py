@@ -572,6 +572,28 @@ def _wait_for_exit(session: Session, seconds: float) -> None:
         time.sleep(0.05)
 
 
+def _holds_group(session: Session) -> bool:
+    """Whether the record of a run holds its application's process group.
+
+    That of a `run --detach` does. Any other holds the process that owns the
+    application, which tears it and its bridge down on SIGTERM.
+    """
+    return session.detached and not session.socket
+
+
+def _signal(session: Session, signum: int) -> None:
+    grouped = session.mode == "host" and _holds_group(session)
+    kill = os.killpg if grouped else os.kill
+    with suppress(ProcessLookupError, PermissionError):
+        kill(session.pid, signum)
+
+
+def force_quit(session: Session) -> None:
+    """Kill what a session's record holds, which `stop` may be waiting for."""
+    if _signallable(session):
+        _signal(session, signal.SIGKILL)
+
+
 def stop(session: Session) -> None:
     # In this order, as it may end in between: then it is gone, not in doubt.
     if session.mode != "compose" and not _signallable(session) and alive(session):
@@ -580,26 +602,18 @@ def stop(session: Session) -> None:
             "so it was left alone"
         )
     if session.mode == "host" and session.pid and alive(session):
-        # A `run --detach` record holds the application's process group. Any
-        # other holds the process that owns the application, which tears it
-        # and its bridge down on SIGTERM. Only an application that ignores the
-        # signal waits out the grace period; the rest return when it exits.
-        own_group = session.detached and not session.socket
-        kill = os.killpg if own_group else os.kill
-        with suppress(ProcessLookupError, PermissionError):
-            kill(session.pid, signal.SIGTERM)
+        # Only an application that ignores the signal waits out the grace
+        # period; the rest return when it exits.
+        _signal(session, signal.SIGTERM)
         _wait_for_exit(session, _STOP_GRACE_SECONDS)
-        if not own_group and _signallable(session):
+        if not _holds_group(session) and _signallable(session):
             # Killing the owner would leave the application running. Asked again,
             # it kills the application and takes the bridge down itself.
-            with suppress(ProcessLookupError, PermissionError):
-                kill(session.pid, signal.SIGTERM)
+            _signal(session, signal.SIGTERM)
             _wait_for_exit(session, _STOP_GRACE_SECONDS)
-        if _signallable(session):
-            with suppress(ProcessLookupError, PermissionError):
-                kill(session.pid, signal.SIGKILL)
-            # Even a killed process takes a moment to go.
-            _wait_for_exit(session, _KILL_SECONDS)
+        force_quit(session)
+        # Even a killed process takes a moment to go.
+        _wait_for_exit(session, _KILL_SECONDS)
         if alive(session):
             # Removing the record here would orphan the process: nothing else
             # remembers its pid, bridge, or log.
@@ -611,21 +625,15 @@ def stop(session: Session) -> None:
         # The record holds localghost's own leader, never the target server,
         # so signal that one process and nothing else: no process group. The
         # leader closes its relay and bridge on SIGTERM.
-        with suppress(ProcessLookupError, PermissionError):
-            os.kill(session.pid, signal.SIGTERM)
+        _signal(session, signal.SIGTERM)
         _wait_for_exit(session, _STOP_GRACE_SECONDS)
-        if _signallable(session):
-            with suppress(ProcessLookupError, PermissionError):
-                os.kill(session.pid, signal.SIGKILL)
-            _wait_for_exit(session, _KILL_SECONDS)
+        force_quit(session)
+        _wait_for_exit(session, _KILL_SECONDS)
         if alive(session):
             raise click.ClickException(
                 f"session {session.id} did not stop; process {session.pid} "
                 "is still running"
             )
-        # A leader that lowered its bridge on the way out took it off record;
-        # only one that could not still needs its bridge brought down here.
-        session = read(session.id) or session
     elif session.mode == "compose" and session.project:
         # Its containers carry all `down` needs, should its folder have gone.
         folder = session.cwd if os.path.isdir(session.cwd or "") else "/"
@@ -642,9 +650,13 @@ def stop(session: Session) -> None:
             raise click.ClickException(
                 f"Docker could not stop {session.name}, so its session is kept"
             )
-    if session.mode == "forward" and live(session.name) is None:
-        # The leader normally does this itself; a crashed or killed one cannot.
-        registry.set_forward_state(session.name, "stopped")
+    if session.mode == "forward":
+        # A leader notes its bridge once it is up, and takes it off record when it
+        # lowers it on the way out; only one that could not needs that done here.
+        session = read(session.id) or session
+        if live(session.name) is None:
+            # The leader normally does this itself; a crashed or killed one cannot.
+            registry.set_forward_state(session.name, "stopped")
     problem = _stop_bridge(session) if session.bridge_project else None
     if problem is None:
         _remove(session)
@@ -862,6 +874,8 @@ def _take_bridge_down(session: Session) -> str | None:
             text=True,
             check=False,
             capture_output=True,
+            # Ctrl+C is not for Docker, which would leave the bridge half removed.
+            start_new_session=True,
         )
     except OSError as exc:
         return str(exc)

@@ -289,6 +289,8 @@ class _Server:
         elif kind == RESIZE:
             _set_size(self._master, fields["rows"], fields["cols"])
         elif kind == SIGNAL and fields.get("signal") in ("SIGINT", "SIGTERM"):
+            # The application may not have started yet, and won't be waited for.
+            _let_go(self._terminal)
             # To this process, not the application: `execute` owns stopping it,
             # including the grace period before a repeat force-quits.
             os.kill(os.getpid(), getattr(signal, fields["signal"]))

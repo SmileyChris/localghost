@@ -11,7 +11,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from localghost import registry
+from localghost import registry, runner
 from localghost import sessions as session_store
 from localghost.cli import cli
 from localghost.runner import RunPlan
@@ -524,6 +524,28 @@ def test_stop_waits_for_a_killed_process_to_go(tmp_path, monkeypatch, mode) -> N
 
     assert len(signals) == 2
     assert sessions() == []
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        lambda folder: stop(_session(folder, pid=None, bridge_project="demo-bridge")),
+        lambda folder: runner.stop_bridge(RunPlan("demo", "custom", (), 1, "p", "")),
+    ],
+    ids=["a session's", "a run's"],
+)
+def test_docker_removes_a_route_out_of_reach_of_ctrl_c(
+    tmp_path, monkeypatch, remove
+) -> None:
+    """Pressed twice by accident, it reached Docker too, which then gave up."""
+    asked = tmp_path / "asked"
+    (tmp_path / "docker").write_text(f"#!/bin/sh\nps -o sid= -p $$ >> {asked}\n")
+    (tmp_path / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    remove(tmp_path)
+
+    assert int(asked.read_text()) != os.getsid(0)
 
 
 def test_stop_ignores_a_process_that_disappeared(tmp_path, monkeypatch) -> None:

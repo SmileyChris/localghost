@@ -324,11 +324,12 @@ exits with status 1. `sessions logs` has what a terminal missed, unless
 
 Ctrl+C and Ctrl+Z are not passed to the application, and everything else you
 type is. That includes Ctrl+S, which holds the application up at the next thing
-it prints, until you press Ctrl+Q, leave the run or stop it. Attaching to an
-application started with `--detach` shows its output and honours both keys, but
-it has no terminal to type into; use `restart NAME --foreground` when you need
-one. `restart` brings a project back the way you last left it, so a run you
-detached comes back with `--detach`.
+it prints, until you press Ctrl+Q, leave the run or stop it. Ctrl+C stops the
+run, and pressed again after two seconds force-quits an application that is still
+there. Attaching to an application started with `--detach` shows its output and
+honours both keys, but it has no terminal to type into; use
+`restart NAME --foreground` when you need one. `restart` brings a project back
+the way you last left it, so a run you detached comes back with `--detach`.
 
 A run with no terminal, such as one in a script or with its output piped, stays
 in its own process and ends with it, so it cannot be left behind by accident.

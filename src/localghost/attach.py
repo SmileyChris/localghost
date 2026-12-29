@@ -23,11 +23,12 @@ from pathlib import Path
 import click
 
 from . import registry, scope, statusbar, supervisor
-from .feedback import COMMAND
+from .feedback import COMMAND, info
 from .runner import (
     RunPlan,
     _claim_detach_key,
     _detach_key_pressed,
+    _ForceQuit,
     _Hangup,
     _install_hangup_handler,
     _install_termination_handlers,
@@ -40,6 +41,7 @@ from .sessions import (
     Session,
     alive,
     create,
+    force_quit,
     mark_detached,
     open_log,
     socket_path_for,
@@ -445,6 +447,27 @@ def _show_route(bar, route: str, port: int) -> None:
         bar.status(reason or "starting", waiting=True)
 
 
+def _stop(session: Session) -> None:
+    """Stop a session as Ctrl+C asks, even if the terminal is closed meanwhile.
+
+    Ctrl+C again does what it does in `run`: after the grace period it force-quits
+    the application, or once that has gone, leaves its route to the next command.
+    """
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    while True:
+        try:
+            stop_session(session)
+            return
+        except _ForceQuit:
+            if not alive(session):
+                info("Bridge cleanup interrupted.")
+                return
+            force_quit(session)
+            # The terminal may have gone.
+            with contextlib.suppress(OSError):
+                info("Force quitting.")
+
+
 def _follow_log(
     session: Session, *, on_poll: Callable[[], None] | None = None
 ) -> Outcome:
@@ -478,7 +501,7 @@ def _follow_log(
     except _Hangup:
         return Outcome(None)
     except _TerminationSignal as interrupted:
-        stop_session(session)
+        _stop(session)
         return Outcome(128 + interrupted.signum)
     finally:
         _restore_termination_handlers(old_handlers)

@@ -764,6 +764,85 @@ def test_ctrl_c_stops_a_detached_application(
     assert [item.name for item in stopped] == ["demo"]
 
 
+@pytest.fixture
+def stubborn(tmp_path, monkeypatch):
+    """A `run --detach` application that ignores SIGTERM."""
+    monkeypatch.setattr(runner, "_FORCE_QUIT_DELAY", 0.3)
+    log = tmp_path / "demo.log"
+    with log.open("wb") as output:
+        application = subprocess.Popen(
+            ["sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done"],
+            stdout=output,
+            start_new_session=True,
+        )
+    _eventually(lambda: log.read_bytes())
+    yield _session(tmp_path, pid=application.pid)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(application.pid, signal.SIGKILL)
+    application.wait()
+
+
+def _signal_later(*timed: tuple[float, signal.Signals]) -> None:
+    """Send these to this process, each so many seconds from now."""
+    for seconds, signum in timed:
+        threading.Timer(seconds, os.kill, [os.getpid(), signum]).start()
+
+
+def test_ctrl_c_again_force_quits_a_detached_application(
+    terminal, stubborn, capsys
+) -> None:
+    """It ended in a traceback, and left the application running."""
+    _signal_later((0.2, signal.SIGINT), (0.8, signal.SIGINT))
+    began = time.monotonic()
+
+    outcome = attach._follow_log(stubborn)
+
+    assert outcome.status == 130
+    assert time.monotonic() - began < 4
+    assert not sessions.alive(stubborn)
+    assert sessions.read(stubborn.id) is None
+    assert "Force quitting." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "then",
+    [(0.3, signal.SIGINT), (0.7, signal.SIGHUP)],
+    ids=["pressed twice by accident", "the terminal closes"],
+)
+def test_nothing_else_cuts_short_or_calls_off_a_stop(
+    terminal, stubborn, monkeypatch, capsys, then
+) -> None:
+    monkeypatch.setattr(sessions, "_STOP_GRACE_SECONDS", 1)
+    _signal_later((0.2, signal.SIGINT), then)
+    began = time.monotonic()
+
+    outcome = attach._follow_log(stubborn)
+
+    assert outcome.status == 130
+    assert time.monotonic() - began > 1.1
+    assert not sessions.alive(stubborn)
+    assert "Force quitting." not in capsys.readouterr().out
+
+
+def test_ctrl_c_again_leaves_a_slow_route_to_the_next_command(
+    terminal, tmp_path, monkeypatch, capsys
+) -> None:
+    (tmp_path / "docker").write_text("#!/bin/sh\nexec sleep 30\n")
+    (tmp_path / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setattr(runner, "_FORCE_QUIT_DELAY", 0.3)
+    (tmp_path / "demo.log").write_bytes(b"")
+    with subprocess.Popen(["sleep", "30"], start_new_session=True) as application:
+        session = _session(tmp_path, pid=application.pid, bridge_project="demo-bridge")
+        _signal_later((0.2, signal.SIGINT), (0.8, signal.SIGINT))
+
+        outcome = attach._follow_log(session)
+
+    assert outcome.status == 130
+    assert "Bridge cleanup interrupted." in capsys.readouterr().out
+    assert sessions.read(session.id).bridge_project == "demo-bridge"
+
+
 def test_a_terminal_that_reports_no_size_falls_back(terminal, monkeypatch) -> None:
     terminal.resize(0, 0)
     monkeypatch.setattr(statusbar, "_terminal_size", lambda: (100, 40))

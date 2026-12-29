@@ -901,10 +901,12 @@ def start_bridge(plan: RunPlan) -> None:
 
 
 def stop_bridge(plan: RunPlan) -> None:
-    _compose(plan, ["down", "--remove-orphans"])
+    # Ctrl+C is not for Docker, which would leave the bridge half removed. Without
+    # a terminal at all, as in a group of its own `stty tostop` would suspend it.
+    _compose(plan, ["down", "--remove-orphans"], start_new_session=True)
 
 
-def _compose(plan: RunPlan, action: list[str]) -> None:
+def _compose(plan: RunPlan, action: list[str], **options: bool) -> None:
     command = [
         "docker",
         "compose",
@@ -915,7 +917,9 @@ def _compose(plan: RunPlan, action: list[str]) -> None:
         *action,
     ]
     try:
-        result = subprocess.run(command, input=plan.bridge_yaml, text=True, check=False)
+        result = subprocess.run(
+            command, input=plan.bridge_yaml, text=True, check=False, **options
+        )
     except FileNotFoundError as exc:
         raise click.ClickException("docker is required") from exc
     if result.returncode:
@@ -1265,21 +1269,22 @@ _FORCE_QUIT_DELAY = 2.0  # seconds of grace before a repeat Ctrl+C force-quits
 
 
 def _install_termination_handlers() -> dict[int, signal.Handlers]:
-    first_at: float | None = None
+    heeded_at: float | None = None
 
     def terminate(signum: int, frame: object) -> None:
-        nonlocal first_at
+        nonlocal heeded_at
         del frame
         now = time.monotonic()
-        if first_at is None:
-            first_at = now
+        if heeded_at is None:
+            heeded_at = now
             raise _TerminationSignal(signum)
-        if now - first_at < _FORCE_QUIT_DELAY:
-            # A repeat within the grace period is almost always an
-            # accidental double-press; keep the graceful shutdown going.
+        if now - heeded_at < _FORCE_QUIT_DELAY:
+            # A repeat within the grace period is almost always an accidental
+            # double-press, or a key held down; keep the shutdown going.
             return
         # The graceful shutdown is stuck and the user asked again after
         # the grace period: force quit cleanly.
+        heeded_at = now
         raise _ForceQuit(signum)
 
     return {

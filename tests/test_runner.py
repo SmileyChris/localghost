@@ -843,7 +843,7 @@ def test_execute_interrupt_terminates_child(monkeypatch, free_port):
 
 
 def test_termination_handler_grace_then_force_quit(monkeypatch):
-    clock = iter([0.0, 0.5, 0.8, 3.0])
+    clock = iter([0.0, 0.5, 0.8, 3.0, 3.03, 4.9, 5.1])
     monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock))
     old_handlers = runner._install_termination_handlers()
     try:
@@ -853,6 +853,11 @@ def test_termination_handler_grace_then_force_quit(monkeypatch):
         runner.signal.raise_signal(runner.signal.SIGINT)
         runner.signal.raise_signal(runner.signal.SIGTERM)
         # ...but a repeat after it force-quits cleanly.
+        with pytest.raises(runner._ForceQuit):
+            runner.signal.raise_signal(runner.signal.SIGINT)
+        # Held down, the key would at once give up on the route as well.
+        runner.signal.raise_signal(runner.signal.SIGINT)
+        runner.signal.raise_signal(runner.signal.SIGINT)
         with pytest.raises(runner._ForceQuit):
             runner.signal.raise_signal(runner.signal.SIGINT)
     finally:

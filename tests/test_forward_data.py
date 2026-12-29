@@ -98,10 +98,14 @@ def _forward(pid, *, bridge=True):
         route="",
     )
     if bridge:
-        sessions.set_route(
-            created.id, "up", bridge_project="localghost-forward-api", bridge_yaml="y"
-        )
+        _note_bridge(created)
     return sessions.sessions()[0]
+
+
+def _note_bridge(session):
+    sessions.set_route(
+        session.id, "up", bridge_project="localghost-forward-api", bridge_yaml="y"
+    )
 
 
 def test_stop_forward_signals_only_the_leader(tmp_path, monkeypatch):
@@ -159,6 +163,24 @@ def test_stop_forward_skips_a_bridge_the_leader_already_lowered(
     finally:
         leader.kill()
     assert downed == []
+    assert sessions.sessions() == []
+
+
+def test_stop_forward_removes_a_bridge_noted_since_it_was_read(tmp_path, monkeypatch):
+    """The terminal it was started from read the record before that. After a force
+    quit there, the bridge stayed, with nothing left on record to remove it by."""
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    downed = []
+    monkeypatch.setattr(sessions, "_stop_bridge", downed.append)
+    leader = _sleeper()
+    record = _forward(leader.pid, bridge=False)
+    _note_bridge(record)
+    leader.kill()
+    leader.wait()
+
+    sessions.stop(record)
+
+    assert [item.bridge_project for item in downed] == ["localghost-forward-api"]
     assert sessions.sessions() == []
 
 
