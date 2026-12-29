@@ -1,4 +1,5 @@
 import http.client
+import os
 import socket
 import threading
 from functools import partial
@@ -144,6 +145,7 @@ def test_dotfiles_and_dot_directories_are_not_served(server, path):
     assert get(port, path)[0].status == 404
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may look anywhere")
 def test_a_page_in_a_directory_nobody_may_look_into_is_not_found(server):
     root, port = server
     (root / "inner").chmod(0)

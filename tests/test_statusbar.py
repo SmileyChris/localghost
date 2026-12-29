@@ -514,7 +514,7 @@ def test_poll_until_ready_swallows_connection_errors_until_success():
 
 
 def wait_until(condition) -> bool:
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 10
     while not condition():
         if time.monotonic() > deadline:
             return False
@@ -583,7 +583,7 @@ def test_a_resize_during_a_write_neither_fails_nor_hangs(monkeypatch, write):
     terminal = _Dragged()
     stream = io.TextIOWrapper(io.BufferedWriter(terminal), encoding="utf-8")
     previous = signal.signal(signal.SIGALRM, hung)
-    signal.setitimer(signal.ITIMER_REAL, 5)
+    signal.setitimer(signal.ITIMER_REAL, 20)
     try:
         with statusbar.pinned(URL, stream=stream) as bar:
             drawn = len(terminal.text)

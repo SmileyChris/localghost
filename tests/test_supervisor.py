@@ -25,7 +25,8 @@ from localghost.cli import cli
 _APP = r"""
 import os, signal, sys, time, fcntl, termios, struct
 def report(signum, frame):
-    print("SIGNAL", signal.Signals(signum).name, flush=True)
+    # A print would fail inside the one that this may have interrupted.
+    os.write(1, f"SIGNAL {signal.Signals(signum).name}\n".encode())
     if signum != signal.SIGWINCH:
         sys.exit(128 + signum)
 for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGWINCH):
@@ -231,15 +232,16 @@ def test_leaving_keeps_the_application_and_marks_it_detached(
 
     first.close()
 
-    _eventually(lambda: sessions.read(session.id).detached)
-    assert registry.entries()[0].detached is True
+    # The registry is the last to be told.
+    _eventually(lambda: registry.entries()[0].detached)
+    assert sessions.read(session.id).detached is True
     assert sessions.alive(session)
 
     second = _Connection(path)
     # What it missed is replayed, and input still works.
     second.wait_for_output(b"CTTY ok")
-    _eventually(lambda: not sessions.read(session.id).detached)
-    assert registry.entries()[0].detached is False
+    _eventually(lambda: not registry.entries()[0].detached)
+    assert sessions.read(session.id).detached is False
     second.socket.sendall(supervisor.frame(supervisor.INPUT, b"back\n"))
     second.wait_for_output(b"GOT back")
 

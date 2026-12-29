@@ -770,6 +770,7 @@ def test_sessions_list_flags_a_project_whose_directory_is_gone(tmp_path) -> None
     assert registry.entries(), "a missing directory is flagged, never forgotten"
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may look anywhere")
 def test_sessions_list_outlives_a_directory_nobody_may_look_into(tmp_path) -> None:
     closed = tmp_path / "closed"
     (closed / "shop").mkdir(parents=True)
