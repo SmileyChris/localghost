@@ -26,12 +26,9 @@ uses [Semantic Versioning](https://semver.org/).
 - When a run ends while its terminal is too far behind to be told how, or its
   background process is killed, localghost says that it has ended and exits 1.
   It said that the application was still running, and exited 0.
-- Ctrl+Z in a terminal that was paused as its run ended shows the last of the
-  output and how the run ended. It said that the application was still running,
-  and exited 0.
-- A key pressed in such a terminal, or resizing it, no longer hides how the run
-  ended. The last of the output was lost and the exit status was 1, whatever the
-  application's own had been.
+- A terminal that was paused as its run ended still shows the last of the output
+  and how the run ended after Ctrl+Z, another key or a resize. localghost said
+  that the application was still running, and exited 0.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.
@@ -52,14 +49,12 @@ uses [Semantic Versioning](https://semver.org/).
   only half written, so accents and emoji no longer turn into replacement marks.
 - `localghost sessions logs` and `sessions attach` say so when a log is missing
   or cannot be read, instead of ending in a traceback.
-- Stopping an application that ignores SIGTERM waits for it to go once it has
-  been killed. It looked again at once, said "did not stop" of a process that
-  was just leaving, and kept its session.
 - `localghost sessions stop` and `restart` force-quit an application that ignores
-  SIGTERM. One started without `--detach` was left running, with its port taken,
-  though localghost said that it had stopped it and no longer listed it.
+  SIGTERM, and say that it has stopped. They said that it did not stop, and one
+  started without `--detach` was indeed left running, with its port taken and no
+  session to stop it by.
 - `localghost sessions stop` and `restart` work while the terminal that started
-  the application is paused or its connection has stalled. They took 15 seconds,
+  the application is paused or its connection has stalled. They took ten seconds,
   said that the session did not stop, though it had, and exited 1.
 - Ctrl+S no longer keeps a run from ending, or an application from going on once
   it is left. Ctrl+C hung until Ctrl+Q was pressed, and `localghost sessions stop`
