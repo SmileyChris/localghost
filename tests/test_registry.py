@@ -75,6 +75,15 @@ def test_flags_of_the_wrong_type_count_as_none(tmp_path, monkeypatch, flags):
     assert [e.flags for e in registry.entries()] == [registry.RunFlags()]
 
 
+@pytest.mark.parametrize("port", [-1, 0, 65536, True, "80", 80.5])
+def test_what_can_not_be_a_port_counts_as_none(tmp_path, monkeypatch, port):
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    registry.record("blog", tmp_path, "vite")
+    _damage("blog", {"flags": {"root": "app", "port": port}})
+
+    assert [e.flags for e in registry.entries()] == [registry.RunFlags(root="app")]
+
+
 def test_an_entry_outlives_a_start_time_that_is_none(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
     registry.record("blog", tmp_path, "vite")

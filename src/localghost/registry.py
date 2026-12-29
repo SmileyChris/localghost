@@ -212,11 +212,13 @@ def _write(entry: RegistryEntry) -> None:
 def _read_flags(payload: object) -> RunFlags:
     if not isinstance(payload, dict):
         return RunFlags()
+    port = payload.get("port")
     return checked(
         RunFlags(
             type=payload.get("type"),
             root=payload.get("root"),
-            port=payload.get("port"),
+            # Of the right type it may still not be a port, and `True` is an int.
+            port=port if type(port) is int and 1 <= port <= 65535 else None,
             config=payload.get("config"),
             isolate=payload.get("isolate") is True,
             command=tuple(payload.get("command") or ()),
