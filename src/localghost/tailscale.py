@@ -401,11 +401,12 @@ class API:
             raise TailscaleError("Tailscale did not return an auth key") from exc
 
     @staticmethod
-    def _dns_scope_guidance(exc: APIError) -> TailscaleError:
+    def _dns_scope_guidance(exc: APIError) -> APIError:
         if exc.code == 403:
-            return TailscaleError(
+            return APIError(
+                exc.code,
                 "the OAuth credential lacks the DNS: Write scope; recreate it on the "
-                f"Trust credentials page ({OAUTH_CONSOLE_URL})"
+                f"Trust credentials page ({OAUTH_CONSOLE_URL})",
             )
         return exc
 

@@ -35,6 +35,12 @@ uses [Semantic Versioning](https://semver.org/).
   refused to start the bridge.
 - `tailscale share` and `unshare` say so when the Tailscale API hangs up part way.
   They ended in a traceback, which could leave the hub half shared.
+- Ctrl+C during `tailscale share` puts the tailnet's DNS back, as a failure does,
+  and says how to start the hub again. The DNS was left pointing at this machine
+  for the whole tailnet, and the hub half started.
+- When a share fails and the tailnet's DNS can't be put back either, localghost
+  keeps the record of what it was, for `tailscale unshare` to restore later. It
+  said that the DNS was not restored, and threw the record away.
 - Every command explains a broken `tailscale.json` and what to do about it.
   `trust install`, `trust status`, `tailscale share` and `tailscale trust` ended
   in a traceback, the first of them after it had installed the root.

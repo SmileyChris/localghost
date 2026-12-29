@@ -103,8 +103,10 @@ A suffix's split-DNS entry applies to the whole tailnet, so share refuses to
 replace an existing one — most likely another machine already hosting that
 suffix. Machine short names keep hosting machines apart by default; pass a
 distinct `--suffix`, or `--takeover` to replace the mapping deliberately. When a
-later share step fails, the split-DNS entry and saved state are rolled back
-so the command can simply be run again.
+later share step fails, or you press Ctrl+C, the split-DNS entry and saved state
+are rolled back so the command can simply be run again. If the Tailscale API
+can't be reached for that, the state stays, and `localghost tailscale unshare`
+restores the entry once it can.
 
 A suffix can't start with `localhost`, as those names never leave a machine.
 One that names a public TLD or reserved zone (`dev`, `com`, `work`, any
@@ -368,8 +370,8 @@ created and nothing new appears in the admin console. The new suffix's split
 DNS entry points at the gateway, and in the same change the old suffix gets
 back whatever it resolved to before sharing. The hub is recreated to answer
 for the new names. The same `--takeover` rule applies to the new suffix, and
-if the hub fails to start the switch is rolled back to the old suffix. The
-stored credential is used and kept.
+if the hub fails to start, or you press Ctrl+C, the switch is rolled back to the
+old suffix. The stored credential is used and kept.
 
 Each suffix has its own HTTPS root, because a root may only sign names under
 its suffix. Other machines therefore run the printed `localghost tailscale

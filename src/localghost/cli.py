@@ -75,6 +75,7 @@ from .feedback import (
     failure,
     forward_plan,
     info,
+    interrupt_break,
     next_actions,
     routes,
     run_plan,
@@ -113,6 +114,10 @@ from .runner import (
     RunPlan,
     _compose_file,
     _dotenv_name,
+    _ForceQuit,
+    _install_termination_handlers,
+    _restore_termination_handlers,
+    _TerminationSignal,
     attached_compose_up,
     build_plan,
     detach_key_available,
@@ -149,6 +154,9 @@ from .tailscale import (
     application_environment,
     tag_in_use,
     tailnet_hubs,
+)
+from .tailscale import (
+    APIError as TailscaleAPIError,
 )
 from .tailscale import (
     default_node as default_tailscale_node,
@@ -1912,17 +1920,12 @@ def tailscale_share(
             tag=tag,
             node=node,
         )
-        save_tailscale_state(state)
-        try:
-            info(f"Routing *.{chosen_suffix} DNS to the gateway…")
-            api.update_split_dns(tailnet, {chosen_suffix: list(gateway_ips)})
-            info("Starting the mirrored localhost and tailnet routes…")
-            _run_proxy(
-                "up", https_enabled=https or localhost_trusted, force_recreate=True
-            )
-        except Exception:
-            _rollback_enable(api, tailnet, chosen_suffix, previous)
-            raise
+        _apply_sharing(
+            api,
+            state,
+            {chosen_suffix: list(gateway_ips)},
+            https_enabled=https or localhost_trusted,
+        )
     except (TailscaleError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     _remember_tailscale_credential(client_id, client_secret)
@@ -1986,23 +1989,16 @@ def _switch_tailnet_suffix(
             previous_split_dns=previous,
             node=current.node_label,
         )
-        save_tailscale_state(state)
-        try:
-            info(f"Routing *.{chosen_suffix} DNS to the gateway…")
-            api.update_split_dns(
-                current.tailnet,
-                {
-                    chosen_suffix: list(current.gateway_ips),
-                    old_suffix: current.previous_split_dns.get(old_suffix),
-                },
-            )
-            info("Starting the mirrored localhost and tailnet routes…")
-            _run_proxy(
-                "up", https_enabled=https or localhost_trusted, force_recreate=True
-            )
-        except Exception:
-            _rollback_switch(api, current, chosen_suffix, previous)
-            raise
+        _apply_sharing(
+            api,
+            state,
+            {
+                chosen_suffix: list(current.gateway_ips),
+                old_suffix: current.previous_split_dns.get(old_suffix),
+            },
+            https_enabled=https or localhost_trusted,
+            replaces=current,
+        )
     except (TailscaleError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     _remember_tailscale_credential(client_id, client_secret)
@@ -2325,52 +2321,100 @@ def _share_trust(suffix: str, certificate: PublicCertificate) -> None:
     )
 
 
-def _rollback_enable(
-    api: TailscaleAPI, tailnet: str, suffix: str, previous: dict[str, list[str]]
-) -> None:
-    """Return to the pre-enable state after a late enable failure.
-
-    The suffix's split-DNS entry goes back to its previous value and the
-    saved state is removed so `share` can simply be run again. The enrolled
-    gateway device stays: retrying reuses its persisted node state, and
-    giving up only needs the admin console.
-    """
-    try:
-        api.update_split_dns(tailnet, {suffix: previous.get(suffix)})
-    except TailscaleError as exc:
-        warning("Tailnet DNS was not restored", [str(exc)])
-    remove_tailscale_state()
-    warning(
-        "Sharing failed and was rolled back",
-        [f"run `{COMMAND} tailscale share` again to retry .{suffix}"],
-    )
-
-
-def _rollback_switch(
+def _apply_sharing(
     api: TailscaleAPI,
-    current: TailscaleState,
-    suffix: str,
-    previous: dict[str, list[str]],
+    state: TailscaleState,
+    entries: dict[str, list[str] | None],
+    *,
+    https_enabled: bool,
+    replaces: TailscaleState | None = None,
 ) -> None:
-    """Return the routes to the old suffix after a late switch failure."""
+    """Change the tailnet's split DNS to `entries` and start the hub for `state`.
+
+    The whole tailnet uses that DNS, so a failure takes it all back, and so does
+    Ctrl+C: to `replaces`, or to not sharing.
+    """
+    old_handlers = _install_termination_handlers()
     try:
-        api.update_split_dns(
-            current.tailnet,
-            {
-                suffix: previous.get(suffix),
-                current.suffix: previous.get(current.suffix),
-            },
+        try:
+            # Saved before the DNS changes, as `unshare` puts it back from this.
+            save_tailscale_state(state)
+            info(f"Routing *.{state.suffix} DNS to the gateway…")
+            api.update_split_dns(state.tailnet, entries)
+            info("Starting the mirrored localhost and tailnet routes…")
+            _run_proxy("up", https_enabled=https_enabled, force_recreate=True)
+        except Exception as exc:  # a `_TerminationSignal` too
+            _rollback_sharing(api, state, entries, replaces, exc)
+            raise
+    except _TerminationSignal as interrupted:
+        raise click.exceptions.Exit(128 + interrupted.signum) from interrupted
+    finally:
+        _restore_termination_handlers(old_handlers)
+
+
+def _rollback_sharing(
+    api: TailscaleAPI,
+    state: TailscaleState,
+    entries: dict[str, list[str] | None],
+    replaces: TailscaleState | None,
+    cause: Exception,
+) -> None:
+    """Return to the state before a share, or a switch, that didn't finish.
+
+    The split-DNS entries go back to their previous values, and so does the
+    saved state, so the command can simply be run again. The enrolled gateway
+    device stays: retrying reuses its persisted node state, and giving up only
+    needs the admin console.
+    """
+    interrupted = isinstance(cause, _TerminationSignal)
+    if interrupted:
+        if cause.signum == signal.SIGINT:
+            interrupt_break()
+        info("Restoring the tailnet's DNS…")
+    # Only an answer that refuses the change says that it wasn't made.
+    if not (isinstance(cause, TailscaleAPIError) and cause.code < 500):
+        previous = {name: state.previous_split_dns.get(name) for name in entries}
+        try:
+            _restore_split_dns(api, state.tailnet, previous)
+        except (TailscaleError, _ForceQuit) as exc:
+            reason = "interrupted" if isinstance(exc, _ForceQuit) else str(exc)
+            if replaces is None or not isinstance(cause, TailscaleError):
+                # The saved state is the only record of what was there before.
+                hint = f"run `{COMMAND} tailscale unshare` to restore it"
+                warning("Tailnet DNS was not restored", [reason, hint])
+                return
+            # The change got no answer. Most likely it wasn't made, and then the
+            # record that is right is the one from before.
+            hint = f"check .{state.suffix} at {DNS_CONSOLE_URL}, as it may have changed"
+            warning("Tailnet DNS was not restored", [reason, hint])
+    outcome = "was interrupted and" if interrupted else "failed and was"
+    if replaces is not None:
+        save_tailscale_state(replaces)
+        warning(
+            f"The switch {outcome} rolled back",
+            [
+                f"tailnet routes stay on .{replaces.suffix}",
+                f"run `{COMMAND} hub up` to restore them on the running hub",
+            ],
         )
-    except TailscaleError as exc:
-        warning("Tailnet DNS was not restored", [str(exc)])
-    save_tailscale_state(current)
-    warning(
-        "The switch failed and was rolled back",
-        [
-            f"tailnet routes stay on .{current.suffix}",
-            f"run `{COMMAND} hub up` to restore them on the running hub",
-        ],
-    )
+        return
+    remove_tailscale_state()
+    hints = [f"run `{COMMAND} tailscale share` again to retry .{state.suffix}"]
+    if interrupted:
+        hints.insert(0, f"run `{COMMAND} hub up` to start the hub without it")
+    warning(f"Sharing {outcome} rolled back", hints)
+
+
+def _restore_split_dns(
+    api: TailscaleAPI, tailnet: str, previous: dict[str, list[str] | None]
+) -> None:
+    try:
+        api.update_split_dns(tailnet, previous)
+    except _ForceQuit:
+        raise
+    except _TerminationSignal:
+        # The first Ctrl+C, as a failure was being undone, asks for no less.
+        api.update_split_dns(tailnet, previous)
 
 
 def _tailnet_root_path(suffix: str) -> Path:

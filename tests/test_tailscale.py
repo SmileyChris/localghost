@@ -1,4 +1,6 @@
+import itertools
 import json
+import os
 import signal
 import socket
 import stat
@@ -18,11 +20,13 @@ from click.testing import CliRunner
 from keyring.errors import KeyringError, PasswordDeleteError
 
 import localghost.cli as cli_module
+import localghost.runner as runner_module
 import localghost.tailscale as tailscale_module
 from localghost.cli import cli
 from localghost.records import holding
 from localghost.tailscale import (
     API,
+    APIError,
     TailnetHub,
     TailscaleError,
     TailscaleState,
@@ -995,26 +999,32 @@ def test_enable_rolls_back_when_the_hub_fails_to_start(monkeypatch, tmp_path) ->
     assert events.index(restore) < events.index("state-removed")
 
 
-def test_enable_rollback_warns_when_dns_restore_fails(monkeypatch, tmp_path) -> None:
+def test_a_refused_dns_change_leaves_nothing_to_restore(monkeypatch, tmp_path) -> None:
     events: list = []
-    saved: list = []
-    _patch_enable(monkeypatch, events, saved, tmp_path)
+    _patch_enable(monkeypatch, events, [], tmp_path)
+    asked = []
 
-    calls = {"count": 0}
+    def refuse(request, **kwargs):
+        asked.append(request)
+        raise HTTPError("url", 403, "Forbidden", {}, BytesIO(b"denied"))
 
-    def failing_update(self, tailnet, value):
-        calls["count"] += 1
-        raise TailscaleError("api offline")
-
-    monkeypatch.setattr(cli_module.TailscaleAPI, "update_split_dns", failing_update)
+    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(
+        cli_module.TailscaleAPI,
+        "update_split_dns",
+        lambda self, *args: API("token").update_split_dns(*args),
+    )
     monkeypatch.setattr(
         cli_module, "remove_tailscale_state", lambda: events.append("state-removed")
     )
 
     result = CliRunner().invoke(cli, ENABLE_ARGS + CREDENTIAL_ARGS)
+
     assert result.exit_code != 0
-    assert calls["count"] == 2
-    assert "Tailnet DNS was not restored" in result.output
+    assert len(asked) == 1
+    assert "not restored" not in result.output
+    assert "Sharing failed and was rolled back" in result.output
+    assert "DNS: Write" in result.output
     assert "state-removed" in events
 
 
@@ -2236,8 +2246,6 @@ def test_fetch_public_root_falls_back_to_the_deprecated_trust_host(
 
 
 def test_create_auth_key_reraises_unexpected_api_errors(monkeypatch) -> None:
-    from localghost.tailscale import APIError
-
     def rejected(*args, **kwargs):
         raise APIError(500, "boom")
 
@@ -2457,6 +2465,157 @@ def test_switching_rolls_back_to_the_old_suffix_when_the_hub_fails(
     assert ("example.com", {"wrk": None, "old1234": ["100.64.0.1"]}) in events
     assert saved[-1] == CURRENT
     assert "rolled back" in result.output
+
+
+def _share_on_a_tailnet(monkeypatch, tmp_path, current, *, after_update, start_hub):
+    """Share as tail1234, or switch to it from `current`, with state that is saved.
+
+    `after_update` gets the number of each change to the split DNS, once made.
+    Returns the DNS as it was, as it is, and what the command did.
+    """
+    _patch_enable(monkeypatch, [], [], tmp_path)
+    monkeypatch.setattr(cli_module, "load_tailscale_state", load_state)
+    monkeypatch.setattr(cli_module, "save_tailscale_state", save_state)
+    if current is not None:
+        save_state(current)
+    before = {"corp": ["100.1.1.1"]} | ({"old1234": ["100.64.0.1"]} if current else {})
+    dns = dict(before)
+    updates = itertools.count(1)
+
+    def update(self, tailnet, value):
+        for suffix, addresses in value.items():
+            if addresses is None:
+                dns.pop(suffix, None)
+            else:
+                dns[suffix] = addresses
+        after_update(next(updates))
+
+    monkeypatch.setattr(
+        cli_module.TailscaleAPI, "split_dns", lambda self, tailnet: dict(dns)
+    )
+    monkeypatch.setattr(cli_module.TailscaleAPI, "update_split_dns", update)
+    monkeypatch.setattr(cli_module, "_run_proxy", start_hub)
+    result = CliRunner().invoke(cli, ENABLE_ARGS + CREDENTIAL_ARGS)
+    return before, dns, result
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("during", ["the DNS", "the hub"])
+@pytest.mark.parametrize("current", [None, CURRENT], ids=["share", "switch"])
+def test_ctrl_c_takes_a_share_back(
+    monkeypatch, tmp_path, current, during, signum
+) -> None:
+    def interrupt(*args, **kwargs):
+        if args in ((1,), ("up",)):
+            os.kill(os.getpid(), signum)
+
+    def carry_on(*args, **kwargs):
+        pass
+
+    before, dns, result = _share_on_a_tailnet(
+        monkeypatch,
+        tmp_path,
+        current,
+        after_update=interrupt if during == "the DNS" else carry_on,
+        start_hub=interrupt if during == "the hub" else carry_on,
+    )
+    assert dns == before
+    assert load_state() == current
+    assert result.exit_code == 128 + signum
+    assert "was interrupted and rolled back" in result.output
+    assert "hub up" in result.output
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_a_double_ctrl_c_still_takes_a_share_back(
+    monkeypatch, tmp_path, failed
+) -> None:
+    def start_hub(*args, **kwargs):
+        if failed:
+            raise click.ClickException("compose failed")
+        os.kill(os.getpid(), signal.SIGINT)
+
+    def interrupt_the_way_back(count):
+        if count == 2:
+            dns_was_asked_for.append(count)
+            os.kill(os.getpid(), signal.SIGINT)
+
+    dns_was_asked_for: list = []
+    before, dns, result = _share_on_a_tailnet(
+        monkeypatch,
+        tmp_path,
+        None,
+        after_update=interrupt_the_way_back,
+        start_hub=start_hub,
+    )
+    assert dns_was_asked_for
+    assert dns == before
+    assert load_state() is None
+    assert result.exit_code == (1 if failed else 130)
+    assert "rolled back" in result.output
+
+
+def _fail_to_share(monkeypatch, tmp_path, current, way_there, way_back):
+    """Share with split-DNS changes that go wrong, or else Ctrl+C a bit later."""
+    monkeypatch.setattr(runner_module, "_FORCE_QUIT_DELAY", 0)
+
+    def interrupt(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+
+    def fail(count):
+        how = way_there if count == 1 else way_back
+        if how == "unreachable":
+            raise TailscaleError("lost the connection to the Tailscale API")
+        if how == "gateway timeout":
+            raise APIError(504, "Tailscale API returned HTTP 504")
+        if how == "interrupted":
+            interrupt()
+
+    _, _, result = _share_on_a_tailnet(
+        monkeypatch, tmp_path, current, after_update=fail, start_hub=interrupt
+    )
+    return result
+
+
+@pytest.mark.parametrize(
+    ("current", "way_there", "way_back", "status"),
+    [
+        (None, "interrupted later", "unreachable", 130),
+        (None, "interrupted later", "interrupted", 130),
+        # The change was made, but its answer never came.
+        (None, "unreachable", "unreachable", 1),
+        (None, "gateway timeout", "unreachable", 1),
+        (CURRENT, "interrupted later", "unreachable", 130),
+        (CURRENT, "interrupted later", "interrupted", 130),
+    ],
+)
+def test_a_share_that_cannot_be_taken_back_stays_on_record(
+    monkeypatch, tmp_path, current, way_there, way_back, status
+) -> None:
+    result = _fail_to_share(monkeypatch, tmp_path, current, way_there, way_back)
+
+    # What `unshare` puts the DNS back by.
+    assert load_state().suffix == "tail1234"
+    assert result.exit_code == status
+    assert "Tailnet DNS was not restored" in result.output
+    assert "tailscale unshare" in result.output
+    assert "rolled back" not in result.output
+
+
+@pytest.mark.parametrize("way_there", ["unreachable", "gateway timeout"])
+def test_a_switch_that_was_not_answered_keeps_the_old_suffix_on_record(
+    monkeypatch, tmp_path, way_there
+) -> None:
+    """There is one record, and most likely the change wasn't made."""
+    result = _fail_to_share(monkeypatch, tmp_path, CURRENT, way_there, "unreachable")
+
+    assert load_state() == CURRENT
+    assert result.exit_code == 1
+    assert "Tailnet DNS was not restored" in result.output
+    # Where to see whether it was.
+    assert "check .tail1234 at https://" in result.output
+    assert "tailscale unshare" not in result.output
+    assert "tailnet routes stay on .old1234" in result.output
 
 
 def test_enable_follows_a_renamed_machine_to_its_new_suffix(
