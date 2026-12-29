@@ -141,12 +141,22 @@ def _finished(result: dict) -> attach.Outcome:
     return result["outcome"]
 
 
+@pytest.fixture
+def running(tmp_path):
+    """The record of a run whose supervisor is still listening."""
+    path = str(tmp_path / "running.sock")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen()
+        yield _session(tmp_path, socket=path)
+
+
 def test_ctrl_z_leaves_and_restores_the_terminal(
-    terminal, no_signal_handlers
+    terminal, no_signal_handlers, running
 ) -> None:
     before = terminal.modes()
     client, fake = _pair()
-    result = _relay_in_background(client)
+    result = _relay_in_background(client, running)
     _eventually(lambda: fake.kinds(supervisor.HELLO))
 
     terminal.press(b"\x1a")
@@ -156,10 +166,10 @@ def test_ctrl_z_leaves_and_restores_the_terminal(
 
 
 def test_hello_says_the_version_and_a_row_short_of_the_terminal_under_a_bar(
-    terminal, no_signal_handlers
+    terminal, no_signal_handlers, running
 ) -> None:
     client, fake = _pair()
-    result = _relay_in_background(client, bar=True)
+    result = _relay_in_background(client, running, bar=True)
     _eventually(lambda: fake.kinds(supervisor.HELLO))
 
     hello = json.loads(fake.kinds(supervisor.HELLO)[0])
@@ -172,10 +182,10 @@ def test_hello_says_the_version_and_a_row_short_of_the_terminal_under_a_bar(
 
 
 def test_typing_reaches_the_application_except_the_two_keys(
-    terminal, no_signal_handlers
+    terminal, no_signal_handlers, running
 ) -> None:
     client, fake = _pair()
-    result = _relay_in_background(client)
+    result = _relay_in_background(client, running)
     _eventually(lambda: fake.kinds(supervisor.HELLO))
 
     terminal.press(b"a\x03b")
@@ -187,9 +197,9 @@ def test_typing_reaches_the_application_except_the_two_keys(
     _finished(result)
 
 
-def test_a_resize_is_passed_on(terminal, no_signal_handlers) -> None:
+def test_a_resize_is_passed_on(terminal, no_signal_handlers, running) -> None:
     client, fake = _pair()
-    result = _relay_in_background(client)
+    result = _relay_in_background(client, running)
     _eventually(lambda: fake.kinds(supervisor.HELLO))
 
     terminal.resize(20, 90)
@@ -259,7 +269,7 @@ def printing(tmp_path):
     master, application = os.openpty()
     server = supervisor._Server(master, listener, tmp_path / "demo.log", "id", "demo")
     server.start()
-    yield path, application
+    yield path, application, server
     server.finish(0, None)
     server.join()
     listener.close()
@@ -273,23 +283,124 @@ def _connected(path: str) -> socket.socket:
     return client
 
 
+def _resumed(terminal, result: dict) -> bytes:
+    """What a terminal that was paused shows once it is read again."""
+    shown = b""
+    while result["thread"].is_alive():
+        shown += terminal.shown(0.05)
+    return shown + terminal.shown()
+
+
 _FELL_BEHIND = "This terminal fell too far behind the application's output."
 
 
+@pytest.mark.parametrize("key", [b"", b"x", b"\x03"], ids=["no key", "x", "Ctrl+C"])
 def test_a_terminal_too_far_behind_is_told_why_it_was_detached(
-    terminal, no_signal_handlers, printing, tmp_path
+    terminal, no_signal_handlers, printing, tmp_path, key
 ) -> None:
     """It was told what Ctrl+Z is answered with, and left to guess."""
-    path, application = printing
+    path, application, _ = printing
     result = _relay_in_background(_connected(path), _session(tmp_path, socket=path))
 
     # More than the supervisor holds back, and nothing reads the terminal yet.
     for _ in range(2 * supervisor._CLIENT_BACKLOG // 4096):
         os.write(application, b"x" * 4096)
-    while result["thread"].is_alive():
-        terminal.shown(0.05)
+    terminal.press(key)
+    _resumed(terminal, result)
 
     assert _finished(result) == attach.Outcome(None, _FELL_BEHIND)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        lambda terminal: terminal.press(b"\x1a"),
+        lambda terminal: terminal.press(b"x"),
+        lambda terminal: terminal.press(b"\x03"),
+        lambda terminal: terminal.resize(20, 90),
+    ],
+    ids=["Ctrl+Z", "x", "Ctrl+C", "resizing"],
+)
+def test_nothing_done_after_the_end_hides_it(
+    terminal, no_signal_handlers, tmp_path, act
+) -> None:
+    """How a run ended was still to be read, behind what a paused terminal had
+    yet to show. Ctrl+Z said that it was still running, and the rest that it had
+    ended, with no more of its output."""
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"), pid=None)
+    client, server = socket.socketpair()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+    result = _relay_in_background(client, session)
+    server.recv(65536)
+    # More than the terminal takes and the relay reads in two goes.
+    for _ in range(45):
+        server.sendall(supervisor.frame(supervisor.OUTPUT, b"x" * 4096))
+    server.sendall(supervisor.frame(supervisor.OUTPUT, b"the reason"))
+    server.sendall(supervisor.control(supervisor.EXIT, status=3, message=None))
+    server.close()
+
+    act(terminal)
+    shown = _resumed(terminal, result)
+
+    assert _finished(result) == attach.Outcome(3)
+    assert shown.endswith(b"the reason")
+
+
+def test_ctrl_z_waits_for_an_end_that_is_on_its_way(
+    terminal, no_signal_handlers, printing, tmp_path
+) -> None:
+    """A supervisor waits for a paused terminal, with nothing left to go back to."""
+    path, application, server = printing
+    session = _session(tmp_path, socket=path)
+    result = _relay_in_background(_connected(path), session)
+    server.greeted.wait(5)
+    for _ in range(30):
+        os.write(application, b"x" * 4096)
+    server.finish(3, None)
+    _eventually(lambda: not attach._listening(session))
+
+    terminal.press(b"\x1a")
+    _resumed(terminal, result)
+
+    assert _finished(result) == attach.Outcome(3)
+
+
+def test_ctrl_z_leaves_a_run_at_once_however_much_is_unread(
+    terminal, no_signal_handlers, printing, tmp_path
+) -> None:
+    path, application, server = printing
+    result = _relay_in_background(_connected(path), _session(tmp_path, socket=path))
+    server.greeted.wait(5)
+    for _ in range(100):
+        os.write(application, b"x" * 4096)
+
+    terminal.press(b"\x1a")
+    shown = _resumed(terminal, result)
+
+    assert _finished(result) == attach.Outcome(None)
+    assert len(shown) < 50 * 4096
+
+
+def test_ctrl_z_leaves_a_run_whose_socket_was_deleted(
+    terminal, no_signal_handlers, running
+) -> None:
+    """As it is by logging out, when tmux and what runs in it stay."""
+
+    def print_without_a_pause(connection, kind, payload) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                connection.sendall(supervisor.frame(supervisor.OUTPUT, b"."))
+                time.sleep(0.01)
+
+    Path(running.socket).unlink()
+    client, fake = _pair(print_without_a_pause)
+    result = _relay_in_background(client, running)
+    _eventually(lambda: fake.kinds(supervisor.HELLO))
+
+    terminal.press(b"\x1a")
+
+    assert _finished(result) == attach.Outcome(None)
+    fake.join(5)
 
 
 def test_a_key_that_finds_the_connection_closed_is_told_why_as_well(
@@ -555,6 +666,23 @@ def test_attaching_to_a_dead_socket_says_so(terminal, tmp_path) -> None:
             public_origin="http://demo.localhost",
             secondary_origin=None,
         )
+
+
+def test_attaching_to_a_run_that_has_just_ended_says_so(terminal, tmp_path) -> None:
+    """Its supervisor stops listening before it goes."""
+    path = str(tmp_path / "demo.sock")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen()
+
+    with pytest.raises(click.ClickException) as told:
+        attach.attach(
+            _session(tmp_path, socket=path),
+            public_origin="http://demo.localhost",
+            secondary_origin=None,
+        )
+
+    assert told.value.message == _ENDED
 
 
 def test_attaching_to_a_run_whose_log_is_gone_says_so(terminal, tmp_path) -> None:

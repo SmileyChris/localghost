@@ -26,6 +26,12 @@ uses [Semantic Versioning](https://semver.org/).
 - When a run ends while its terminal is too far behind to be told how, or its
   background process is killed, localghost says that it has ended and exits 1.
   It said that the application was still running, and exited 0.
+- Ctrl+Z in a terminal that was paused as its run ended shows the last of the
+  output and how the run ended. It said that the application was still running,
+  and exited 0.
+- A key pressed in such a terminal, or resizing it, no longer hides how the run
+  ended. The last of the output was lost and the exit status was 1, whatever the
+  application's own had been.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.

@@ -93,12 +93,31 @@ def _readiness_probe(port: int, isolated: bool) -> Callable[[], bool]:
     return statusbar.tcp_probe(port)
 
 
+def _listening(session: Session) -> bool:
+    """Whether the run is still going: its supervisor stops listening as it ends.
+
+    A socket of another type finds that out without connecting, which could end
+    a run started by 4.10.0 or earlier.
+    """
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as other:
+        return other.connect_ex(session.socket) == errno.EPROTOTYPE
+
+
+def _still_going(session: Session) -> bool:
+    """Whether there is a run to leave, and not an end that is still to be read.
+
+    Logging out deletes the socket of a run that goes on, as in tmux. That of one
+    that is over stays until its supervisor goes too.
+    """
+    deleted = not os.path.exists(session.socket)
+    return _listening(session) or deleted and alive(session)
+
+
 def _hung_up(session: Session) -> Outcome:
     """The supervisor closed the connection without saying how the run ended.
 
     While it still listens, that can only be because this terminal fell too far
-    behind. A socket of another type finds that out without connecting, which
-    could end a run started by 4.10.0 or earlier.
+    behind.
 
     Otherwise the run is over, and nothing says how: it ended or was stopped
     since this terminal fell behind, or the supervisor was killed. An application
@@ -106,20 +125,23 @@ def _hung_up(session: Session) -> Outcome:
     """
     # One that is killed hangs up a moment before it stops listening.
     time.sleep(_HANG_UP_SECONDS)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as other:
-        if other.connect_ex(session.socket) == errno.EPROTOTYPE:
-            return Outcome(
-                None, "This terminal fell too far behind the application's output."
-            )
+    if _listening(session):
+        return Outcome(
+            None, "This terminal fell too far behind the application's output."
+        )
     # The output may have stopped part way through a line. The terminal may be gone.
     with contextlib.suppress(OSError):
         _write_all(sys.stdout.fileno(), b"\r\n")
+    return Outcome(1, _ended(session))
+
+
+def _ended(session: Session) -> str:
     message = f"this run of {session.name} has ended"
-    # `sessions logs` needs the record, which goes when a run is stopped, or ends
-    # with a terminal attached.
+    # `sessions logs` needs the record, which goes when a run is stopped, or a
+    # terminal shows how it ended.
     if read_session(session.id):
         message += f"; read its output with: {COMMAND} sessions logs {session.name}"
-    return Outcome(1, message)
+    return message
 
 
 def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome:
@@ -145,11 +167,17 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
         signum: signal.signal(signum, request)
         for signum in (signal.SIGINT, signal.SIGTERM)
     }
+
+    def send(data: bytes) -> None:
+        # With nobody left to take it, what they sent first is still to be read.
+        with contextlib.suppress(ConnectionError):
+            connection.sendall(data)
+
     reader = supervisor.FrameReader()
     saved = termios.tcgetattr(stdin)
     tty.setraw(stdin, termios.TCSADRAIN)
     try:
-        connection.sendall(
+        send(
             supervisor.control(
                 supervisor.HELLO,
                 version=supervisor.PROTOCOL_VERSION,
@@ -159,15 +187,11 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
         )
         while True:
             while requested:
-                connection.sendall(
-                    supervisor.control(supervisor.SIGNAL, signal=requested.pop(0))
-                )
+                send(supervisor.control(supervisor.SIGNAL, signal=requested.pop(0)))
             current = _terminal_rows_cols(bar)
             if current != size:
                 size = current
-                connection.sendall(
-                    supervisor.control(supervisor.RESIZE, rows=size[0], cols=size[1])
-                )
+                send(supervisor.control(supervisor.RESIZE, rows=size[0], cols=size[1]))
             readable, _, _ = select.select([stdin, connection], [], [], _POLL_SECONDS)
             if stdin in readable:
                 typed = os.read(stdin, 4096)
@@ -176,15 +200,15 @@ def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome
                 forward = bytearray()
                 for byte in typed:
                     if byte == _CTRL_Z:
-                        return Outcome(None)
-                    if byte == _CTRL_C:
+                        if _still_going(session):
+                            return Outcome(None)
+                        # The run is over, and how it ended is still to be read.
+                    elif byte == _CTRL_C:
                         requested.append("SIGINT")
                     else:
                         forward.append(byte)
                 if forward:
-                    connection.sendall(
-                        supervisor.frame(supervisor.INPUT, bytes(forward))
-                    )
+                    send(supervisor.frame(supervisor.INPUT, bytes(forward)))
             if connection in readable:
                 data = connection.recv(1 << 16)
                 if not data:
@@ -328,9 +352,11 @@ def attach(
             connection.connect(session.socket)
         except OSError as exc:
             connection.close()
-            raise click.ClickException(
-                f"could not reach {session.name}'s background process: {exc}"
-            ) from exc
+            message = f"could not reach {session.name}'s background process: {exc}"
+            if isinstance(exc, ConnectionRefusedError):
+                # It stops listening a moment before it goes.
+                message = _ended(session)
+            raise click.ClickException(message) from exc
     else:
         connection = None
     bar = statusbar.supported(sys.stdout)

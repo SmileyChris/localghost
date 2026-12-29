@@ -329,6 +329,8 @@ class _Server:
         all of it can sit unread in the socket of a terminal that is paused, and is
         lost if that is closed.
         """
+        # From here on there is no run to join, nor to leave going.
+        self._listener.close()
         self.attached_at_exit = bool(self._clients)
         assert self._result is not None
         for client in list(self._clients.values()):
