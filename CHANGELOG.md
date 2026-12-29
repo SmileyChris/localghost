@@ -20,6 +20,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Detaching from an application as it prints, or closing its terminal, leaves it
   running. It could be stopped instead, though localghost said that it was still
   running: about every other time for one that prints without a pause.
+- A terminal that falls too far behind an application's output, because it was
+  paused or its connection stalled, is told that this is why it was detached. It
+  got the same answer as Ctrl+Z does, with no reason.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.

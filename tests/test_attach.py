@@ -237,6 +237,83 @@ def test_losing_the_supervisor_counts_as_leaving(
     assert _finished(result).status is None
 
 
+@pytest.fixture
+def printing(tmp_path):
+    """A supervisor's socket, and the terminal that its application prints to."""
+    path = str(tmp_path / "demo.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    master, application = os.openpty()
+    server = supervisor._Server(master, listener, tmp_path / "demo.log", "id", "demo")
+    server.start()
+    yield path, application
+    server.finish(0, None)
+    server.join()
+    listener.close()
+    os.close(master)
+    os.close(application)
+
+
+def _connected(path: str) -> socket.socket:
+    client = socket.socket(socket.AF_UNIX)
+    client.connect(path)
+    return client
+
+
+_FELL_BEHIND = "This terminal fell too far behind the application's output."
+
+
+def test_a_terminal_too_far_behind_is_told_why_it_was_detached(
+    terminal, no_signal_handlers, printing
+) -> None:
+    """It was told what Ctrl+Z is answered with, and left to guess."""
+    path, application = printing
+    result = _relay_in_background(_connected(path))
+
+    # More than the supervisor holds back, and nothing reads the terminal yet.
+    for _ in range(2 * supervisor._CLIENT_BACKLOG // 4096):
+        os.write(application, b"x" * 4096)
+    while result["thread"].is_alive():
+        terminal.shown(0.05)
+
+    assert _finished(result) == attach.Outcome(None, _FELL_BEHIND)
+
+
+def test_a_key_that_finds_the_connection_closed_is_told_why_as_well(
+    terminal, no_signal_handlers, tmp_path
+) -> None:
+    """Sending fails before the end of the output has been read."""
+    path = str(tmp_path / "demo.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    client = _connected(path)
+    listener.accept()[0].close()
+
+    outcome = attach._relay(client, bar=False)
+
+    connected_again = select.select([listener], [], [], 0)[0]
+    listener.close()
+    assert outcome == attach.Outcome(None, _FELL_BEHIND)
+    assert not connected_again
+
+
+def test_a_supervisor_that_is_gone_is_not_blamed_on_the_terminal(
+    terminal, no_signal_handlers, tmp_path
+) -> None:
+    path = str(tmp_path / "demo.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    client = _connected(path)
+    connection, _ = listener.accept()
+    listener.close()
+    connection.close()
+
+    assert attach._relay(client, bar=False) == attach.Outcome(None)
+
+
 def test_a_signal_to_the_client_is_passed_on(terminal) -> None:
     def script(connection, kind, payload) -> None:
         if kind == supervisor.HELLO:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -57,7 +58,11 @@ _TAIL_LINES = 40
 
 @dataclass(frozen=True)
 class Outcome:
-    """How an attached run ended. No status means it is still running."""
+    """How an attached run ended.
+
+    No status means it is still running; a message is then why this terminal
+    was detached, if not by whoever is at it.
+    """
 
     status: int | None
     message: str | None = None
@@ -87,6 +92,19 @@ def _readiness_probe(port: int, isolated: bool) -> Callable[[], bool]:
     return statusbar.tcp_probe(port)
 
 
+def _hung_up(path: str) -> Outcome:
+    """The supervisor closed the connection without saying how the run ended.
+
+    While it still listens, that can only be because this terminal fell too far
+    behind. A socket of another type finds that out without connecting, which
+    could end a run started by 4.10.0 or earlier.
+    """
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as other:
+        if other.connect_ex(path) != errno.EPROTOTYPE:
+            return Outcome(None)
+    return Outcome(None, "This terminal fell too far behind the application's output.")
+
+
 def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
     """Join the terminal to the supervisor until the run ends or the user leaves.
 
@@ -114,6 +132,7 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
     saved = termios.tcgetattr(stdin)
     tty.setraw(stdin, termios.TCSADRAIN)
     try:
+        path = connection.getpeername()
         connection.sendall(
             supervisor.control(
                 supervisor.HELLO,
@@ -153,7 +172,7 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
             if connection in readable:
                 data = connection.recv(1 << 16)
                 if not data:
-                    return Outcome(None)
+                    return _hung_up(path)
                 for kind, payload in reader.feed(data):
                     if kind == supervisor.OUTPUT:
                         _write_all(stdout, payload)
@@ -162,8 +181,10 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
                         return Outcome(ended["status"], ended["message"])
                     elif kind == supervisor.REFUSED:
                         return Outcome(1, json.loads(payload)["message"])
+    except ConnectionError:
+        return _hung_up(path)
     except OSError:
-        # The terminal or the supervisor went away; either way this client is done.
+        # The terminal went away.
         return Outcome(None)
     finally:
         with contextlib.suppress(termios.error, OSError):

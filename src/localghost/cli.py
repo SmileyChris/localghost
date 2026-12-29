@@ -3017,7 +3017,7 @@ def _follow_forward(session: Session, *, bar: bool) -> None:
 
 def _finish_attached(name: str, outcome: Outcome) -> None:
     if outcome.status is None:
-        _report_detached(name, attachable=True)
+        _report_detached(name, attachable=True, reason=outcome.message)
         return
     if outcome.message:
         raise click.ClickException(outcome.message)
@@ -3595,11 +3595,17 @@ def _plain_run_would_attach(project: str) -> bool:
 
 
 def _report_detached(
-    project: str, *, attachable: bool = False, problem: str | None = None
+    project: str,
+    *,
+    attachable: bool = False,
+    reason: str | None = None,
+    problem: str | None = None,
 ) -> None:
     # A closed terminal is one way to get here, and has nowhere to report to.
     try:
         sign_off()
+        if reason:
+            info(reason)
         success(
             f"Detached from {project}; it's still running at {_proxy_origin(project)}."
         )

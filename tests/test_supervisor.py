@@ -515,6 +515,13 @@ def test_detaching_offers_plain_run_where_it_would_attach(
     assert "sessions attach demo" in output
 
 
+def test_a_terminal_detached_without_asking_is_told_why_first(capsys) -> None:
+    cli_module._finish_attached("demo", attach.Outcome(None, "It fell behind."))
+
+    output = capsys.readouterr().out
+    assert output.startswith("It fell behind.\nDetached from demo; it's still running")
+
+
 def test_detaching_offers_only_attach_after_explicit_flags(
     tmp_path, monkeypatch, capsys
 ) -> None:

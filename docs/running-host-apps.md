@@ -314,6 +314,10 @@ it is already running. A foreground run is recorded and logged like any other, s
 `sessions`, `sessions logs`, `sessions stop`, and `restart` work on it from
 another terminal.
 
+The application never waits for your terminal either. One that falls more than
+1 MB behind its output, because it was paused or its connection stalled, is
+detached and told so. `sessions logs` has what it missed.
+
 Ctrl+C and Ctrl+Z are not passed to the application, and everything else you
 type is. Attaching to an application started with `--detach` shows its output
 and honours both keys, but it has no terminal to type into; use
