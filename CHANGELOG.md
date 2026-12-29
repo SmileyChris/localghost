@@ -49,6 +49,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Stopping an application that ignores SIGTERM waits for it to go once it has
   been killed. It looked again at once, said "did not stop" of a process that
   was just leaving, and kept its session.
+- `localghost sessions stop` and `restart` force-quit an application that ignores
+  SIGTERM. One started without `--detach` was left running, with its port taken,
+  though localghost said that it had stopped it and no longer listed it.
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took 15 seconds,
   said that the session did not stop, though it had, and exited 1.

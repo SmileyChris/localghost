@@ -583,10 +583,17 @@ def stop(session: Session) -> None:
         # other holds the process that owns the application, which tears it
         # and its bridge down on SIGTERM. Only an application that ignores the
         # signal waits out the grace period; the rest return when it exits.
-        kill = os.killpg if session.detached and not session.socket else os.kill
+        own_group = session.detached and not session.socket
+        kill = os.killpg if own_group else os.kill
         with suppress(ProcessLookupError, PermissionError):
             kill(session.pid, signal.SIGTERM)
         _wait_for_exit(session, _STOP_GRACE_SECONDS)
+        if not own_group and _signallable(session):
+            # Killing the owner would leave the application running. Asked again,
+            # it kills the application and takes the bridge down itself.
+            with suppress(ProcessLookupError, PermissionError):
+                kill(session.pid, signal.SIGTERM)
+            _wait_for_exit(session, _STOP_GRACE_SECONDS)
         if _signallable(session):
             with suppress(ProcessLookupError, PermissionError):
                 kill(session.pid, signal.SIGKILL)

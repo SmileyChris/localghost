@@ -41,6 +41,15 @@ print("GOT", sys.stdin.readline().strip(), flush=True)
 time.sleep(30)
 """
 
+# Says which process it is, and ignores all that asks it to stop.
+_STUBBORN = """
+import os, signal, time
+for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(signum, signal.SIG_IGN)
+print(os.getpid(), "READY", flush=True)
+time.sleep(30)
+"""
+
 
 def _save_coverage() -> None:
     """`os._exit` skips what would save a forked child's coverage."""
@@ -370,6 +379,50 @@ def test_stop_signals_a_supervised_pid_not_its_group(tmp_path, monkeypatch) -> N
     sessions.stop(session)
 
     assert killed == [4321]
+
+
+@pytest.fixture
+def quick_to_insist(monkeypatch) -> None:
+    """`stop` asks a second time after a second, and every repeat force-quits."""
+    monkeypatch.setattr(sessions, "_STOP_GRACE_SECONDS", 1)
+    monkeypatch.setattr(runner, "_FORCE_QUIT_DELAY", 0)
+
+
+def test_stop_force_quits_an_application_that_ignores_it(
+    supervised, tmp_path, quick_to_insist
+) -> None:
+    """Only the process that owns it was killed, so it went on with its port
+    taken and no record of it left."""
+    path, session = supervised(_plan(tmp_path, (sys.executable, "-c", _STUBBORN)))
+    application = int(_Connection(path).wait_for_output(b"READY").split()[0])
+
+    sessions.stop(session)
+
+    _eventually(
+        lambda: processes.exited(application) or not processes.identity(application)
+    )
+    assert sessions.sessions() == []
+
+
+def test_stop_removes_a_route_that_the_run_gave_up_on(
+    supervised, tmp_path, monkeypatch, quick_to_insist
+) -> None:
+    """Being asked again can also find a run waiting for Docker to remove it."""
+    removed = []
+    monkeypatch.setattr(
+        sessions, "_take_bridge_down", lambda item: removed.append(item.bridge_project)
+    )
+    path, session = supervised(teardown=lambda: time.sleep(30))
+    session.bridge_project = "localghost-demo"
+    sessions.save(session)
+    _Connection(path).wait_for_output(b"CTTY ok")
+
+    sessions.stop(session)
+
+    ended = os.waitstatus_to_exitcode(os.waitpid(session.pid, 0)[1])
+    assert ended == 128 + signal.SIGTERM, "by itself, not killed"
+    assert removed == ["localghost-demo"]
+    assert sessions.sessions() == []
 
 
 def test_marking_a_removed_record_does_not_bring_it_back(tmp_path) -> None:

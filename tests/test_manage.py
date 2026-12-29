@@ -472,6 +472,36 @@ def test_stop_escalates_to_sigkill_when_sigterm_is_ignored(
     assert sessions() == []
 
 
+@pytest.mark.parametrize(
+    "owner",
+    [
+        {"detached": False},
+        {"detached": False, "socket": "/nowhere"},
+        {"detached": True, "socket": "/nowhere"},
+    ],
+    ids=["no terminal", "in a terminal", "left by its terminal"],
+)
+def test_stop_asks_the_owner_of_an_application_again_before_killing_it(
+    tmp_path, monkeypatch, owner
+) -> None:
+    """Asked again, it force-quits the application. Killed, it leaves it running."""
+    session = _session(tmp_path, pid=4321, **owner)
+    signals = []
+    clock = iter(float(tick) for tick in range(0, 1000))
+    monkeypatch.setattr(session_store, "alive", lambda item: len(signals) < 3)
+    monkeypatch.setattr(
+        session_store.os, "kill", lambda pid, signum: signals.append(signum)
+    )
+    monkeypatch.setattr(session_store.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(session_store.time, "sleep", lambda seconds: None)
+
+    stop(session)
+
+    ask, kill = session_store.signal.SIGTERM, session_store.signal.SIGKILL
+    assert signals == [ask, ask, kill]
+    assert sessions() == []
+
+
 @pytest.mark.parametrize("mode", ["host", "forward"])
 def test_stop_waits_for_a_killed_process_to_go(tmp_path, monkeypatch, mode) -> None:
     """`stop` used to look again right after SIGKILL and say of a process on
