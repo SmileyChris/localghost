@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +103,7 @@ from .generator import (
 )
 from .paths import hub_http_port, hub_https_port, state_directory
 from .ports import PortInUse
+from .records import holding
 from .roots import discover_config, resolve_root
 from .routes import Route, active_routes, proxy_is_running
 from .runner import (
@@ -3817,6 +3818,73 @@ def _run_proxy(
     https_enabled: bool = False,
     force_recreate: bool = False,
     rebuild: bool = False,
+) -> None:
+    with _changing_the_hub():
+        _change_hub(
+            action,
+            already_running=already_running,
+            https_enabled=https_enabled,
+            force_recreate=force_recreate,
+            rebuild=rebuild,
+        )
+
+
+# An `up` waits a minute for the hub, and may be tried twice. Then the command that
+# holds it hangs, or waits for a build.
+_HUB_WAIT_SECONDS = 120.0
+
+
+@contextmanager
+def _changing_the_hub() -> Iterator[None]:
+    """Wait for other commands that change the hub, and keep them waiting.
+
+    Compose fails to replace a container that another `up` is replacing, and can
+    leave the hub stopped.
+    """
+    # Ctrl+Z would suspend this, and Docker too, and keep the others waiting.
+    suspend = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    with ExitStack() as held:
+        held.callback(signal.signal, signal.SIGTSTP, suspend)
+        # Without a state folder to write to, there is no telling.
+        with suppress(OSError):
+            _hold_the_hub(held)
+        yield
+
+
+def _hold_the_hub(held: ExitStack) -> None:
+    try:
+        held.enter_context(_hub_lock())
+        return
+    except BlockingIOError:
+        info("Waiting for another localghost command to finish with the hub…")
+    deadline = time.monotonic() + _HUB_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        with suppress(BlockingIOError):
+            held.enter_context(_hub_lock())
+            return
+    info("That takes too long; going on without it.")
+
+
+@contextmanager
+def _hub_lock() -> Iterator[None]:
+    path = state_directory() / "hub.lock"
+    with holding(path, wait=False):
+        try:
+            yield
+        finally:
+            # One that a killed command left can be in a folder that is read-only.
+            with suppress(OSError):
+                path.unlink()
+
+
+def _change_hub(
+    action: str,
+    *,
+    already_running: bool,
+    https_enabled: bool,
+    force_recreate: bool,
+    rebuild: bool,
     repair: bool = True,
 ) -> None:
     try:
@@ -3915,7 +3983,7 @@ def _run_proxy(
             raise click.ClickException("docker is required") from exc
 
     if action == "up" and repair and _was_half_replaced(result):
-        _run_proxy(
+        _change_hub(
             action,
             already_running=already_running,
             https_enabled=https_enabled,
@@ -3947,7 +4015,7 @@ def _run_proxy(
             and https_enabled
             and _repair_authorities(tailscale_state)
         ):
-            _run_proxy(
+            _change_hub(
                 action,
                 already_running=already_running,
                 https_enabled=https_enabled,

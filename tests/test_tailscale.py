@@ -1,7 +1,9 @@
 import json
+import signal
 import socket
 import stat
 import threading
+import time
 from contextlib import nullcontext
 from http.client import IncompleteRead, RemoteDisconnected
 from io import BytesIO
@@ -18,6 +20,7 @@ from keyring.errors import KeyringError, PasswordDeleteError
 import localghost.cli as cli_module
 import localghost.tailscale as tailscale_module
 from localghost.cli import cli
+from localghost.records import holding
 from localghost.tailscale import (
     API,
     TailnetHub,
@@ -1294,6 +1297,125 @@ def test_a_hub_that_kept_the_name_of_a_replacement_is_left_running(
 
     cli_module._run_proxy("up")
     assert len(commands) == 1
+
+
+def test_one_command_at_a_time_changes_the_hub(monkeypatch, tmp_path, capsys) -> None:
+    """Another `up` took a hub that was being replaced for one left half replaced.
+    Both failed then, and left it stopped."""
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    at_work: list = []
+    together: list = []
+    ups: list = []
+
+    def run(command, **kwargs):
+        if command[:2] != ["docker", "compose"]:
+            return CompletedProcess(command, 0, "", "")
+        at_work.append(command)
+        together.append(len(at_work))
+        time.sleep(0.1)
+        at_work.remove(command)
+        if "up" in command:
+            ups.append(command)
+        # The first `up` has to try again, which is still its turn.
+        said = f"{HALF_REPLACED} Removed" if len(ups) == 1 else ""
+        return CompletedProcess(command, 0, "", said)
+
+    monkeypatch.setattr(cli_module.subprocess, "run", run)
+    # Only the main thread may, and none of these is.
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    commands = [
+        threading.Thread(target=cli_module._run_proxy, args=(action,), daemon=True)
+        for action in ("up", "up", "down")
+    ]
+    for command in commands:
+        command.start()
+    for command in commands:
+        command.join(5)
+
+    assert together == [1, 1, 1, 1]
+    assert "Waiting for another localghost command" in capsys.readouterr().out
+    assert not (tmp_path / "hub.lock").exists()
+
+
+def test_another_command_that_never_finishes_with_the_hub_is_not_waited_for(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    monkeypatch.setattr(cli_module, "_HUB_WAIT_SECONDS", 0.2)
+    commands: list = []
+    monkeypatch.setattr(
+        cli_module.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append(command)
+        or CompletedProcess(command, 0, "", ""),
+    )
+
+    with holding(tmp_path / "hub.lock"):
+        cli_module._run_proxy("up")
+        assert any("up" in command for command in commands)
+        assert (tmp_path / "hub.lock").exists()
+    assert "going on without it" in capsys.readouterr().out
+
+
+def test_ctrl_z_does_not_suspend_a_change_to_the_hub(monkeypatch, tmp_path) -> None:
+    """Every other command that needs the hub would wait for it."""
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    handlers: list = []
+
+    def run(command, **kwargs):
+        # What is ignored here, Docker ignores too. It wouldn't inherit a handler.
+        handlers.append(signal.getsignal(signal.SIGTSTP))
+        return CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(cli_module.subprocess, "run", run)
+    before = signal.getsignal(signal.SIGTSTP)
+
+    cli_module._run_proxy("up")
+    assert set(handlers) == {signal.SIG_IGN}
+    assert signal.getsignal(signal.SIGTSTP) == before != signal.SIG_IGN
+
+
+def test_the_hub_starts_although_its_lock_cannot_be_removed(
+    monkeypatch, tmp_path
+) -> None:
+    """A command that was killed leaves it, and the folder may be read-only since."""
+    (tmp_path / "hub.lock").touch()
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    commands: list = []
+    monkeypatch.setattr(
+        cli_module.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append(command)
+        or CompletedProcess(command, 0, "", ""),
+    )
+    tmp_path.chmod(0o500)
+    try:
+        cli_module._run_proxy("up")
+    finally:
+        tmp_path.chmod(0o700)
+    assert any("up" in command for command in commands)
+
+
+def test_the_hub_starts_without_a_state_folder_to_write_to(
+    monkeypatch, tmp_path
+) -> None:
+    (tmp_path / "file").touch()
+    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "file" / "state"))
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    commands: list = []
+    monkeypatch.setattr(
+        cli_module.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append(command)
+        or CompletedProcess(command, 0, "", ""),
+    )
+
+    cli_module._run_proxy("up")
+    assert any("up" in command for command in commands)
 
 
 def test_down_survives_corrupt_tailnet_state(monkeypatch) -> None:

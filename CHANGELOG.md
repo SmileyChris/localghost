@@ -71,6 +71,10 @@ uses [Semantic Versioning](https://semver.org/).
   replacing its container, as the first command after an upgrade does. Without
   trusted HTTPS that next command failed, with "has no healthcheck configured" or
   "exited (0)", and it took another one to start the hub.
+- Commands that start the hub at the same moment take turns. When it had to be made
+  or replaced, as by the first command after an upgrade, one of two failed, with
+  "is already in use" or "is already in progress", and some of the time the hub
+  was left stopped. Ctrl+Z doesn't suspend a command during its turn.
 - Pasting a lot into an application that isn't reading no longer freezes the run.
   From some 14 kB on Linux, and less elsewhere, neither its output nor Ctrl+C got
   through until it read. What is pasted now waits for it.
