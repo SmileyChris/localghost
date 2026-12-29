@@ -1,4 +1,8 @@
+import contextlib
 import io
+import os
+import pty
+import select
 import sys
 from pathlib import Path
 
@@ -289,15 +293,36 @@ def test_output_is_shown_when_columns_says_there_is_no_room(monkeypatch, tty):
     assert "Starting the hub\n" in stream.getvalue()
 
 
-def test_interrupt_break_gives_the_terminal_echo_its_own_line(monkeypatch):
-    stream = _Stream(tty=True)
-    monkeypatch.setattr(sys, "stdout", stream)
+def test_interrupt_break_gives_the_terminal_echo_its_own_line():
+    code = "from localghost import feedback; feedback.interrupt_break()"
+    child, terminal = pty.fork()
+    if child == 0:
+        os.execv(sys.executable, [sys.executable, "-c", code])
 
-    feedback.interrupt_break()
+    printed = b""
+    # Linux fails to read from a terminal that nobody has open any more.
+    with contextlib.suppress(OSError):
+        while data := os.read(terminal, 1024):
+            printed += data
+    os.close(terminal)
 
     # The tty echoes ^C wherever the cursor is, so whatever is printed next
     # runs on from it unless a line break separates them.
-    assert stream.getvalue() == "\n"
+    assert os.waitpid(child, 0)[1] == 0, printed
+    assert printed == b"\r\n"
+
+
+def test_interrupt_break_is_only_for_the_terminal_ctrl_c_was_typed_at(monkeypatch):
+    """A run's background process writes to its application's terminal, which
+    doesn't show that Ctrl+C was pressed in the one attached to it."""
+    user, program = os.openpty()
+    with os.fdopen(program, "w") as stream:
+        monkeypatch.setattr(sys, "stdout", stream)
+
+        feedback.interrupt_break()
+
+        assert not select.select([user], [], [], 0.1)[0]
+    os.close(user)
 
 
 def test_interrupt_break_is_quiet_when_output_is_redirected(monkeypatch):

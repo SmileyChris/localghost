@@ -1100,7 +1100,7 @@ def execute(
             else interrupted.signum
         )
         status = 128 + signum
-        if isinstance(interrupted, KeyboardInterrupt):
+        if signum == signal.SIGINT:
             interrupt_break()
         if child is not None:
             _terminate_process_tree(child, signum)

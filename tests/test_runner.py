@@ -1,5 +1,6 @@
 import contextlib
 import json
+import os
 import signal
 import socket
 import sys
@@ -1866,7 +1867,7 @@ def test_execute_breaks_the_line_after_a_ctrl_c(monkeypatch, free_port):
 
         def wait(self):
             if not self.terminated:
-                raise KeyboardInterrupt
+                os.kill(os.getpid(), signal.SIGINT)
             return 0
 
         def terminate(self):

@@ -311,15 +311,20 @@ def interrupt_break() -> None:
 
     The tty echoes ^C wherever the cursor happens to be, so teardown output
     runs straight on from it. Only a terminal shows that echo -- redirected
-    output would gain nothing but a stray blank line.
+    output would gain nothing but a stray blank line. Nor does any terminal but
+    the one it was typed at, which controls this process: what a run's background
+    process writes to is its application's.
 
     This asks the stream itself rather than `_rich_terminal`, which answers
     "should this be styled" and is deliberately swayed by FORCE_COLOR. The
     question here is whether a terminal echoed anything, which no environment
     variable can make true.
     """
-    if sys.stdout.isatty():
-        _console(False).print()
+    try:
+        os.tcgetpgrp(sys.stdout.fileno())
+    except (OSError, ValueError):
+        return  # Not that terminal, or not a terminal.
+    _console(False).print()
 
 
 def _message(
