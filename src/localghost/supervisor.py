@@ -196,7 +196,8 @@ class _Server:
                     self._accept()
                 elif source == self._wake_read:
                     os.read(self._wake_read, 64)
-                else:
+                elif source in self._clients:
+                    # Not one that sending it the output above found gone.
                     self._read_client(source)
             for connection in writable:
                 if connection in self._clients:

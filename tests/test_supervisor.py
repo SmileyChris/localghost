@@ -681,6 +681,27 @@ def test_a_client_too_far_behind_is_dropped_not_waited_for(
     theirs.close()
 
 
+def test_a_client_leaving_as_the_application_prints_does_not_end_the_run(
+    server, tmp_path
+) -> None:
+    """Sending it the output found it gone, and reading from it next failed, so
+    about every other time an application that prints a lot was stopped by leaving."""
+    server._listener.bind(str(tmp_path / "demo.sock"))
+    server._listener.listen()
+    server._master, application = pipe = os.pipe()
+    os.write(application, b"working")
+    theirs, client = _client_of(server)
+    theirs.close()
+    server.finish(0, None)
+
+    server._loop()
+
+    assert (tmp_path / "demo.log").read_bytes() == b"working"
+    assert client.connection not in server._clients
+    for descriptor in pipe:
+        os.close(descriptor)
+
+
 def test_a_full_socket_keeps_output_for_later(server) -> None:
     theirs, client = _client_of(server)
     while True:

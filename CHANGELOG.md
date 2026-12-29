@@ -17,6 +17,9 @@ uses [Semantic Versioning](https://semver.org/).
   too, where they said that the gateway keeps retrying.
 - Resizing the terminal during a run no longer freezes or crashes it, which was
   most likely when dragging the window's edge while the application was printing.
+- Detaching from an application as it prints, or closing its terminal, leaves it
+  running. It could be stopped instead, though localghost said that it was still
+  running: about every other time for one that prints without a pause.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.
