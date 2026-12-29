@@ -361,7 +361,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.2,<9" },
     { name = "keyring", specifier = ">=25.6,<26" },
     { name = "rich", specifier = ">=13.9,<16" },
-    { name = "ruamel-yaml", specifier = ">=0.18.10,<0.20" },
+    { name = "ruamel-yaml", specifier = ">=0.18.15,<0.20" },
 ]
 
 [package.metadata.requires-dev]

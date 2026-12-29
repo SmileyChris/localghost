@@ -65,6 +65,71 @@ def test_existing_override_is_extended_and_backed_up(monkeypatch) -> None:
         assert Path("compose.override.yaml.bak").exists()
 
 
+def test_an_override_is_left_alone_if_comments_would_be_lost(monkeypatch) -> None:
+    monkeypatch.setattr("localghost.cli.resolve_compose", lambda files: compose_model())
+    runner = CliRunner()
+    extend = ["save", "--type", "compose", "--no-input", "--extend"]
+    # The comments on what is shared are written twice, once `web` has its own.
+    plain = (
+        "x-labels: &labels\n  # who to ask\n  - com.example.team=red  # or blue\n"
+        "services:\n  web:\n    labels: *labels\n"
+        "    command: [\n      npm,\n      start]\n"
+    )
+    commented = plain.replace("npm,", "npm,  # not yarn")
+
+    with runner.isolated_filesystem():
+        Path("compose.yaml").write_text("services: {}\n", encoding="utf-8")
+        override = Path("compose.override.yaml")
+        override.write_text(commented, encoding="utf-8")
+        for flags in ([], ["--dry-run"]):
+            refused = runner.invoke(cli, [*extend, *flags])
+            assert refused.exit_code == 1, refused.output
+            assert "'# not yarn' would be lost" in refused.output
+            assert override.read_text(encoding="utf-8") == commented
+            assert not Path("compose.override.yaml.bak").exists()
+
+        # It loses nothing by a route that is there already.
+        override.write_text(plain, encoding="utf-8")
+        assert runner.invoke(cli, extend).exit_code == 0
+        extended = override.read_text(encoding="utf-8")
+        with_route = extended.replace("[npm, start]", "[npm,  # not yarn\n    start]")
+        assert with_route != extended
+        override.write_text(with_route, encoding="utf-8")
+        again = runner.invoke(cli, extend)
+        assert again.exit_code == 0, again.output
+        assert "already contains" in again.output
+        assert override.read_text(encoding="utf-8") == with_route
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        # ruamel writes the comment after the anchor wherever there is an alias for it.
+        "x-none: &none ~  # nothing\nservices:\n  web:\n    image: *none\n"
+        "    command: [  # not yarn\n      npm, start]\n",
+        "#\n# not\n#\nservices:\n  web:\n"
+        "    command: [  # not yarn\n      npm, start]\n",
+        'x-text: "one # not\n  two"\nservices:\n  web:\n    command: [  # not yarn\n'
+        "      npm, start]\n",
+    ],
+    ids=["one is written twice", "others start like it", "a text looks like one"],
+)
+def test_the_comment_that_would_be_lost_is_named(monkeypatch, override: str) -> None:
+    monkeypatch.setattr("localghost.cli.resolve_compose", lambda files: compose_model())
+    runner = CliRunner()
+    extend = ["save", "--type", "compose", "--no-input", "--extend"]
+    with runner.isolated_filesystem():
+        Path("compose.yaml").write_text("services: {}\n", encoding="utf-8")
+        path = Path("compose.override.yaml")
+        path.write_text(override, encoding="utf-8")
+        refused = runner.invoke(cli, extend)
+        assert refused.exit_code == 1, refused.output
+        assert "the comment '# not yarn' would be lost" in refused.output
+
+        path.write_text(override.replace("  # not yarn\n     ", ""), encoding="utf-8")
+        assert runner.invoke(cli, extend).exit_code == 0
+
+
 def test_save_compose_run_starts_the_application(monkeypatch) -> None:
     started: list[str | None] = []
 

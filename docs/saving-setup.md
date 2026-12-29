@@ -136,8 +136,11 @@ uvx localghost save --output docker-compose.override.yml --extend
 ```
 
 `--extend` merges the routing into the existing document and leaves a `.bak`
-alongside it. Because Compose loads that file on its own, `--run` works with
-it too — unlike an `--output` pointing somewhere Compose never reads.
+alongside it. The rest of the document stays as it was, comments included. Where
+that isn't possible, it says why and changes nothing: for a comment inside
+`[...]`, say, or a service that another one takes over with `<<:`. Because
+Compose loads that file on its own, `--run` works with it too — unlike an
+`--output` pointing somewhere Compose never reads.
 
 A Compose project does not take `--name`: its public name comes from
 `COMPOSE_PROJECT_NAME`, the `.env` file, or the directory name, and the routers
@@ -223,10 +226,29 @@ sure of; a project that needs one can still write it with a plain
 
 ## Existing files and previews
 
-Localghost safely extends compatible Compose overrides, preserves comments,
-and creates a `.bak` file before changing an existing artifact. It refuses
-configuration that conflicts with the required network or Traefik labels, and an
-override with a `%YAML 1.1` or `%TAG` directive, which it could not keep.
+Localghost safely extends compatible Compose overrides, preserves comments and
+indentation, and creates a `.bak` file before changing an existing artifact. It
+refuses configuration that conflicts with the required network or Traefik labels,
+an override with a `%YAML 1.1` or `%TAG` directive, which it could not keep, and
+one with comments that it could not put back, such as those inside `[...]` or
+`{...}`.
+
+Only the chosen service gets the route. If it shares its `labels` or `networks`
+with other services through a YAML anchor or `<<:`, it gets a copy of its own. A
+service that takes over everything it has would get the route too, so Localghost
+refuses to extend an override with `worker: {<<: *web}`, or with `extends: web`
+in it. Put what they share in an `x-` block instead:
+
+```yaml
+x-app: &app
+  build: .
+services:
+  web:
+    <<: *app
+  worker:
+    <<: *app
+    command: celery -A shop worker
+```
 
 An existing `.localghost.toml` is left alone unless `--extend` is supplied or
 an interactive update is confirmed. Unknown keys are rejected rather than

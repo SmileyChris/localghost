@@ -94,6 +94,7 @@ from .generator import (
     extend_override,
     load_override,
     rank_services,
+    refuse_to_lose_comments,
     render_override,
     reserved_name_error,
     validate_project_name,
@@ -5029,6 +5030,8 @@ def _save_compose_project(
         changed = extend_override(
             document, model, project_name, candidate, selected_port, tailnet=tailnet
         )
+        if changed:
+            refuse_to_lose_comments(output, document)
         if dry_run:
             _preview(output, render_override(document))
         elif changed:

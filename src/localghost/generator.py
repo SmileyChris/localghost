@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import MutableMapping, MutableSequence
 from dataclasses import dataclass
 from io import StringIO
@@ -17,7 +18,9 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.docinfo import Version
 from ruamel.yaml.error import YAMLError
 
+from . import roundtrip
 from .compose import TAILNET_LABEL, declared_ports
+from .roundtrip import NULL, Place, adding_to, own_block
 
 PROXY_NETWORK = "localghost"
 
@@ -238,53 +241,123 @@ def extend_override(
         and value == desired_resolved[key]
     }
     missing_resolved = [key for key in desired_resolved if key not in existing_resolved]
+    before = dict(roundtrip.contents(document))
 
     changed = False
     if "services" not in document:
         document["services"] = services
         changed = True
-    if candidate.name not in services:
-        services[candidate.name] = service
-        changed = True
-
-    if service_networks is None:
-        service["networks"] = CommentedMap.fromkeys(
-            _network_names(candidate.service), None
-        )
-        changed = True
-    elif isinstance(service_networks, MutableSequence):
-        if PROXY_NETWORK not in service_networks:
-            service_networks.append(PROXY_NETWORK)
+    with adding_to(document, document, "services"):
+        if candidate.name not in services:
+            services[candidate.name] = service
             changed = True
-    elif PROXY_NETWORK not in service_networks:
-        service_networks[PROXY_NETWORK] = None
-        changed = True
+        with adding_to(document, services, candidate.name):
+            if service_networks is None:
+                service["networks"] = CommentedMap.fromkeys(
+                    _network_names(candidate.service), None
+                )
+                changed = True
+            elif PROXY_NETWORK not in service_networks:
+                with adding_to(document, service, "networks"):
+                    networks = own_block(document, service, "networks")
+                    if isinstance(networks, MutableSequence):
+                        networks.append(PROXY_NETWORK)
+                    else:
+                        networks[PROXY_NETWORK] = None
+                changed = True
 
-    if labels is None:
-        service["labels"] = CommentedSeq(
-            _dynamic_labels(project_name, candidate.name, port, tailnet=tailnet)[key]
-            for key in missing_resolved
-        )
-        changed = changed or bool(missing_resolved)
-    elif isinstance(labels, MutableSequence):
-        dynamic = _dynamic_labels(
-            project_name, candidate.name, port, tailnet=tailnet
-        )
-        labels.extend(dynamic[key] for key in missing_resolved)
-        changed = changed or bool(missing_resolved)
-    else:
-        for key in missing_resolved:
-            labels[key] = desired_resolved[key]
-            changed = True
+            dynamic = _dynamic_labels(
+                project_name, candidate.name, port, tailnet=tailnet
+            )
+            if labels is None:
+                service["labels"] = CommentedSeq(
+                    dynamic[key] for key in missing_resolved
+                )
+                changed = changed or bool(missing_resolved)
+            elif missing_resolved:
+                with adding_to(document, service, "labels"):
+                    labels = own_block(document, service, "labels")
+                    if isinstance(labels, MutableSequence):
+                        labels.extend(dynamic[key] for key in missing_resolved)
+                    else:
+                        for key in missing_resolved:
+                            labels[key] = desired_resolved[key]
+                changed = True
 
     if "networks" not in document:
         document["networks"] = top_networks
         changed = True
     if PROXY_NETWORK not in top_networks:
-        top_networks[PROXY_NETWORK] = CommentedMap({"external": True})
+        with adding_to(document, document, "networks"):
+            top_networks[PROXY_NETWORK] = CommentedMap({"external": True})
         changed = True
 
+    if changed:
+        _check_only_the_route_was_added(before, document, candidate.name)
     return changed
+
+
+def _check_only_the_route_was_added(
+    before: dict[Place, tuple[Any, ...]], document: CommentedMap, name: str
+) -> None:
+    """Refuse a document that, once written, says something else than it did.
+
+    What was added for `name` reaches whoever takes it over, by an anchor or by
+    `extends`, and a comment can end up inside the text that is above it.
+    """
+    unsafe = (
+        "the existing override cannot be extended safely: it would {}; put comments "
+        "on lines of their own, indented like the rest of the file, then try again"
+    )
+    try:
+        written = _yaml().load(render_override(document))
+        after = dict(roundtrip.contents(written))
+        reached = _extending(written["services"], name)
+    except Exception as exc:  # As when it is loaded, not all are YAMLErrors.
+        raise click.ClickException(unsafe.format("no longer be valid YAML")) from exc
+
+    differing = {place for place, _ in before.items() ^ after.items()}
+    route = (
+        ("services", name, "labels"),
+        ("services", name, "networks"),
+        ("networks", PROXY_NETWORK),
+    )
+    changed = []
+    for place in {**before, **after}:
+        if place not in differing:
+            continue
+        if before.get(place, NULL) != NULL:
+            changed.append(".".join(place))
+        elif any(place[: len(part)] == part[: len(place)] for part in route):
+            continue  # It belongs to the route, or leads there.
+        elif place[0] == "services" and {"labels", "networks"} & {*place[2:]}:
+            reached.append(place[1])
+        elif not place[0].startswith("x-"):
+            changed.append(".".join(place))
+    if reached:
+        others = ", ".join(f"'{other}'" for other in dict.fromkeys(reached))
+        raise click.ClickException(
+            f"the route for '{name}' would reach {others} too, through a YAML "
+            "anchor or 'extends'; put what they share in an 'x-' block that each "
+            "merges with '<<:', then try again"
+        )
+    if changed:
+        raise click.ClickException(unsafe.format(f"change '{changed[0]}'"))
+
+
+def _extending(services: MutableMapping[Any, Any], name: str) -> list[str]:
+    """The services that take over `name` from this file by `extends`."""
+    bases = {}
+    for other, service in services.items():
+        base = service.get("extends") if isinstance(service, MutableMapping) else None
+        if isinstance(base, MutableMapping) and "file" not in base:
+            base = base.get("service")
+        if isinstance(base, str):
+            bases[str(other)] = base
+    found = {name}
+    while more := {other for other, base in bases.items() if base in found} - found:
+        found |= more
+    return [other for other in bases if other in found and other != name]
 
 
 def load_override(path: Path) -> CommentedMap:
@@ -292,6 +365,8 @@ def load_override(path: Path) -> CommentedMap:
     try:
         with path.open(encoding="utf-8") as override_file:
             document = yaml.load(override_file) or CommentedMap()
+            override_file.seek(0)
+            text = override_file.read()
     except YAMLError as exc:
         raise click.ClickException(
             f"existing '{path}' is not valid YAML: {exc}"
@@ -315,12 +390,43 @@ def load_override(path: Path) -> CommentedMap:
         )
     if not isinstance(document, CommentedMap):
         raise click.ClickException(f"existing '{path}' must contain a YAML mapping")
+    roundtrip.keep_anchors(document)
+    roundtrip.keep_start(document, text)
     return document
+
+
+def refuse_to_lose_comments(path: Path, document: CommentedMap) -> None:
+    """ruamel drops a few when it loads a file, before anything is added to it."""
+    text = path.read_text(encoding="utf-8")
+    # In `document`, those in a block that was copied for the route are there twice,
+    # which would make up for some that are gone.
+    for written in (render_override(load_override(path)), render_override(document)):
+        if comment := _lost_comment(text, written):
+            raise click.ClickException(
+                f"existing '{path}' cannot be extended safely: the comment "
+                f"'{comment}' would be lost; put it on a line above the setting that "
+                "it is in, then try again"
+            )
+
+
+def _lost_comment(text: str, written: str) -> str | None:
+    before, after = (
+        Counter(re.findall(r"(?m)(?:^|(?<=[ \t]))#.*", part))
+        for part in (text, written)
+    )
+    for comment in before - after:
+        # It may be part of a text, which goes on on the same line now.
+        if not any(each.startswith(comment) for each in after - before):
+            return comment
+    return None
 
 
 def render_override(document: CommentedMap) -> str:
     output = StringIO()
-    _yaml().dump(document, output)
+    yaml = _yaml()
+    yaml.indent(**roundtrip.indentation(document))
+    roundtrip.forget_writing(document)
+    yaml.dump(document, output)
     return output.getvalue()
 
 
@@ -343,9 +449,13 @@ def write_extended(path: Path, document: CommentedMap) -> Path:
     temporary_path: Path | None = None
     try:
         shutil.copy2(path, backup)
+        with path.open(encoding="utf-8") as original:
+            original.read()
+            line_end = original.newlines  # A tuple if there are several.
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
+            newline=line_end if isinstance(line_end, str) else None,
             dir=path.parent,
             prefix=f".{path.name}.",
             delete=False,
@@ -593,8 +703,11 @@ def _validate_label_collisions(
 
 def _yaml() -> YAML:
     yaml = YAML()
+    yaml.Constructor = roundtrip.Constructor
+    yaml.Representer = roundtrip.Representer
+    yaml.Emitter = roundtrip.Emitter
     yaml.preserve_quotes = True
-    yaml.indent(mapping=2, sequence=4, offset=2)
+    yaml.brace_single_entry_mapping_in_flow_sequence = True  # As most write it.
     # ruamel wraps at 80 columns by default, which rewrites long lines in
     # services `--extend` never touched -- a Traefik rule or a command
     # argument folds across two lines, and the diff the user reviews is full

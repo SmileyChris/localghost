@@ -5,6 +5,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
+  keeps of a file.
+
 ### Fixed
 
 - Sharing on a public suffix such as `dev` works on a machine where
@@ -47,6 +52,23 @@ uses [Semantic Versioning](https://semver.org/).
 - Names, paths and messages are printed as they are when output goes to a file or
   a pipe. Text in square brackets was left out, `:smile:` became an emoji, and a
   folder called something like `a[/x]b` ended commands in a traceback.
+- `localghost save --extend` gives the route to the chosen service alone. Others
+  that share its `labels` or `networks` through a YAML anchor or `<<:` got it too,
+  or joined the hub's network. Where another service takes over all of the chosen
+  one, as with `<<: *web`, it refuses and says how to write that instead.
+- `localghost save --extend` leaves comments above what they are about. One above
+  the next service, or the next key, ended up in the middle of what was added.
+  Those in a list with a tag such as `!override`, above a `<<:` or a leading `---`,
+  and in a file with nothing else in it were lost, and are kept as well. It refuses
+  to lose one that it can't keep, such as those inside `[...]` or `{...}`, and says
+  which.
+- `localghost save --extend` keeps the file's own indentation and line endings. It
+  wrote every file with two spaces, and in one with four a comment below a `|` or
+  `>` text became part of that text. It also keeps an anchor that nothing uses yet,
+  and the braces in `[{target: 80}]`.
+- `localghost save --extend` reads the result back before it writes it, and refuses
+  if anything else in the file would change. With certain comments around a list,
+  it wrote an override that Docker Compose could not read.
 - `localghost save --extend` refuses an override with a `%YAML 1.1` or `%TAG`
   directive and says to write it without one. It left the directive out of the
   file it wrote, and with it the meaning: `y: 0755` became `true: 0o755`.
