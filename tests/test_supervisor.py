@@ -404,18 +404,25 @@ def test_ctrl_s_does_not_hold_up_the_end_of_a_run(
     supervised, tmp_path, ending
 ) -> None:
     """What is said about removing the route goes to the application's terminal."""
-    lasts = 2 if ending == "by itself" else 30
-    app = f"import time; print('READY', flush=True); time.sleep({lasts})"
+    enough = tmp_path / "enough"
+    app = (
+        "import os, sys, time; print('READY', flush=True)\n"
+        "while not os.path.exists(sys.argv[1]): time.sleep(0.01)"
+    )
     path, session = supervised(
-        _plan(tmp_path, (sys.executable, "-c", app)),
+        _plan(tmp_path, (sys.executable, "-c", app, str(enough))),
         teardown=lambda: os.write(1, b"Removed\n"),
     )
     client = _Connection(path)
-    client.wait_for_output(b"READY")
+    # The end of the line comes on its own. Ctrl+S before that would hold up the
+    # application too, in its print, as it should.
+    client.wait_for_output(b"READY\r\n")
     _hold_up(client, tmp_path / "demo.log")
 
     if ending == "asked to":
         client.send_signal("SIGINT")
+    else:
+        enough.touch()
 
     client.wait_for_exit()
 
