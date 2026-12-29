@@ -111,8 +111,9 @@ def _hung_up(session: Session) -> Outcome:
             return Outcome(
                 None, "This terminal fell too far behind the application's output."
             )
-    # The output may have stopped part way through a line.
-    _write_all(sys.stdout.fileno(), b"\r\n")
+    # The output may have stopped part way through a line. The terminal may be gone.
+    with contextlib.suppress(OSError):
+        _write_all(sys.stdout.fileno(), b"\r\n")
     message = f"this run of {session.name} has ended"
     # `sessions logs` needs the record, which goes when a run is stopped, or ends
     # with a terminal attached.

@@ -1,5 +1,6 @@
 """The terminal's side of a supervised run, on a real pseudo-terminal."""
 
+import contextlib
 import errno
 import fcntl
 import json
@@ -640,15 +641,8 @@ def test_a_closed_terminal_counts_as_leaving(terminal, no_signal_handlers) -> No
     assert result.status is None and reads
 
 
-def test_a_terminal_that_cannot_be_written_to_counts_as_leaving(
-    terminal, no_signal_handlers
-) -> None:
-    """The run goes on without it, unlike one whose supervisor can't be reached."""
-
-    def script(connection, kind, payload) -> None:
-        connection.sendall(supervisor.frame(supervisor.OUTPUT, b"from the app"))
-
-    client, _ = _pair(script)
+@contextlib.contextmanager
+def _unwritable(terminal):
     real_write = os.write
 
     def write(descriptor, data):
@@ -658,9 +652,42 @@ def test_a_terminal_that_cannot_be_written_to_counts_as_leaving(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(attach.os, "write", write)
+        yield
+
+
+def test_a_terminal_that_cannot_be_written_to_counts_as_leaving(
+    terminal, no_signal_handlers
+) -> None:
+    """The run goes on without it, unlike one whose supervisor can't be reached."""
+
+    def script(connection, kind, payload) -> None:
+        connection.sendall(supervisor.frame(supervisor.OUTPUT, b"from the app"))
+
+    client, _ = _pair(script)
+
+    with _unwritable(terminal):
         outcome = attach._relay(client, None, bar=False)
 
     assert outcome == attach.Outcome(None)
+
+
+@pytest.mark.parametrize("found_by", ["sending", "reading"])
+def test_a_run_that_ended_is_reported_even_when_its_terminal_went_too(
+    terminal, no_signal_handlers, tmp_path, found_by
+) -> None:
+    """Breaking the line fails then, which is no reason to say anything else."""
+    client, other = socket.socketpair()
+    if found_by == "sending":
+        other.close()
+    else:
+        other.shutdown(socket.SHUT_WR)
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"))
+
+    with _unwritable(terminal):
+        outcome = attach._relay(client, session, bar=False)
+
+    other.close()
+    assert outcome == attach.Outcome(1, _ENDED)
 
 
 # A forward: a background leader with only a log, under a bar that reads the
