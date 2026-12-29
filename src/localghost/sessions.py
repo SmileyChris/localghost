@@ -573,7 +573,8 @@ def _wait_for_exit(session: Session, seconds: float) -> None:
 
 
 def stop(session: Session) -> None:
-    if session.mode != "compose" and alive(session) and not _signallable(session):
+    # In this order, as it may end in between: then it is gone, not in doubt.
+    if session.mode != "compose" and not _signallable(session) and alive(session):
         raise click.ClickException(
             f"can't tell whether process {session.pid} is still {session.name}, "
             "so it was left alone"

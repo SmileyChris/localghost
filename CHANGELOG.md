@@ -53,6 +53,9 @@ uses [Semantic Versioning](https://semver.org/).
   SIGTERM, and say that it has stopped. They said that it did not stop, and one
   started without `--detach` was indeed left running, with its port taken and no
   session to stop it by.
+- `localghost sessions stop`, `restart` and a second Ctrl+C no longer refuse an
+  application that is just ending. They could say that they can't tell whether
+  the process is still the application, and leave its route and session behind.
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took ten seconds,
   said that the session did not stop, though it had, and exited 1.

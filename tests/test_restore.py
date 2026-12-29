@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import threading
 import time
 from dataclasses import replace
@@ -947,6 +948,27 @@ def test_stopping_leaves_alone_a_process_it_cannot_identify(
         store.stop(session)
 
     assert store.read(session.id) is not None
+
+
+def test_stopping_does_not_refuse_an_application_that_is_just_ending(
+    tmp_path, monkeypatch
+) -> None:
+    """Gone between two looks at it, it seemed to be one that can't be identified."""
+    application = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    session = _record(tmp_path, "shop", pid=application.pid)
+    look = store.alive
+
+    def look_as_it_ends(session) -> bool:
+        found = look(session)
+        application.kill()
+        application.wait()
+        return found
+
+    monkeypatch.setattr(store, "alive", look_as_it_ends)
+
+    store.stop(session)
+
+    assert store.read(session.id) is None
 
 
 @pytest.mark.parametrize("pid", [1, -1])
