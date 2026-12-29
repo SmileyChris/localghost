@@ -67,6 +67,10 @@ uses [Semantic Versioning](https://semver.org/).
 - Ctrl+C pressed twice by accident, or held down, no longer leaves the route of a
   run behind until the next command. The second one interrupted Docker as it was
   removing the route, or gave up on it right after force-quitting.
+- The hub comes back with the next command after Ctrl+C stopped one that was
+  replacing its container, as the first command after an upgrade does. Without
+  trusted HTTPS that next command failed, with "has no healthcheck configured" or
+  "exited (0)", and it took another one to start the hub.
 - Pasting a lot into an application that isn't reading no longer freezes the run.
   From some 14 kB on Linux, and less elsewhere, neither its output nor Ctrl+C got
   through until it read. What is pasted now waits for it.

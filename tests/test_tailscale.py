@@ -2,6 +2,7 @@ import json
 import socket
 import stat
 import threading
+from contextlib import nullcontext
 from http.client import IncompleteRead, RemoteDisconnected
 from io import BytesIO
 from pathlib import Path
@@ -1243,6 +1244,56 @@ def test_run_proxy_reports_the_original_failure_when_repair_fails(
     with pytest.raises(click.exceptions.Exit):
         cli_module._run_proxy("up", https_enabled=True)
     assert attempts["count"] == 1
+
+
+HALF_REPLACED = "0123456789ab_localghost-traefik-1"
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        # The old container is gone, and the new one was never started.
+        (1, f"Container localghost-traefik-1 Removed\n{HALF_REPLACED} Waiting"),
+        # The new one is gone, and the old one is still running, but stopping.
+        (0, f"Container {HALF_REPLACED} Removed\nlocalghost-traefik-1 Running"),
+    ],
+)
+@pytest.mark.parametrize("second", [0, 1])
+def test_a_hub_left_half_replaced_is_started_afresh(
+    monkeypatch, status, said, second
+) -> None:
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    commands: list = []
+
+    def run(command, **kwargs):
+        if command[:2] != ["docker", "compose"]:
+            return CompletedProcess(command, 0, "", "")
+        commands.append(command)
+        code = status if len(commands) == 1 else second
+        return CompletedProcess(command, code, "", said)
+
+    monkeypatch.setattr(cli_module.subprocess, "run", run)
+
+    with pytest.raises(click.exceptions.Exit) if second else nullcontext():
+        cli_module._run_proxy("up")
+    assert ["--force-recreate" in command for command in commands] == [False, True]
+
+
+def test_a_hub_that_kept_the_name_of_a_replacement_is_left_running(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: None)
+    commands: list = []
+
+    def run(command, **kwargs):
+        if command[:2] == ["docker", "compose"]:
+            commands.append(command)
+        return CompletedProcess(command, 0, "", f"Container {HALF_REPLACED} Running")
+
+    monkeypatch.setattr(cli_module.subprocess, "run", run)
+
+    cli_module._run_proxy("up")
+    assert len(commands) == 1
 
 
 def test_down_survives_corrupt_tailnet_state(monkeypatch) -> None:

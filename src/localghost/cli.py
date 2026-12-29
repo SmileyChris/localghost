@@ -3914,6 +3914,16 @@ def _run_proxy(
         except FileNotFoundError as exc:
             raise click.ClickException("docker is required") from exc
 
+    if action == "up" and repair and _was_half_replaced(result):
+        _run_proxy(
+            action,
+            already_running=already_running,
+            https_enabled=https_enabled,
+            force_recreate=True,
+            rebuild=rebuild,
+            repair=False,
+        )
+        return
     if result.returncode:
         if (
             action == "up"
@@ -3950,6 +3960,24 @@ def _run_proxy(
         if detail:
             warning("Hub command failed", [detail])
         raise click.exceptions.Exit(result.returncode)
+
+
+# While Compose replaces a container, the new one has the old one's ID in front
+# of its name.
+_REPLACEMENT = re.compile(r"\b[0-9a-f]{12}_localghost-")
+
+
+def _was_half_replaced(result: subprocess.CompletedProcess[str]) -> bool:
+    """Did this `up` find both containers of a replacement that was cut short?
+
+    Ctrl+C during an earlier one does that. Compose removes one of the two and
+    takes the other as it is, although the new one was never started and the old
+    one has been stopped, or soon will be.
+    """
+    said = result.stderr or ""
+    return bool(_REPLACEMENT.search(said)) and (
+        result.returncode != 0 or "Removed" in said
+    )
 
 
 def _repair_authorities(tailscale_state: TailscaleState | None) -> bool:
