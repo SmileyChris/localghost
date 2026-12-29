@@ -450,14 +450,17 @@ def serve(spec: dict[str, object]) -> int:
     server.finish(status, message)
     server.join()
     listener.close()
-    socket_path.unlink(missing_ok=True)
-    if server.ending_shown:
-        sessions.discard_by_id(spec["session"])
-    else:
-        # Nobody saw how it ended, so the record stays to find its log by. One
-        # that was attached to a terminal is still not one to restore.
-        terminated = not server.attached_at_exit and _was_terminated(heard)
-        sessions.mark_ended(spec["session"], terminated=terminated)
+    try:
+        if server.ending_shown:
+            sessions.discard_by_id(spec["session"])
+        else:
+            # Nobody saw how it ended, so the record stays to find its log by. One
+            # that was attached to a terminal is still not one to restore.
+            terminated = not server.attached_at_exit and _was_terminated(heard)
+            sessions.mark_ended(spec["session"], terminated=terminated)
+    finally:
+        # Last, as a run without a socket is taken to go on if its record says so.
+        socket_path.unlink(missing_ok=True)
     return status
 
 

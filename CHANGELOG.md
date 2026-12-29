@@ -61,6 +61,9 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost sessions stop` and `restart` work while the terminal that started
   the application is paused or its connection has stalled. They took 15 seconds,
   said that the session did not stop, though it had, and exited 1.
+- `localghost sessions attach` says that a run has ended when it comes a moment
+  too late for it. It said that it could not reach the background process, and
+  named a missing file.
 - `localghost sessions logs` finds the log of a run that ended while its terminal
   was paused, even if that terminal is then closed. It said "no logged project",
   though nothing had shown how the run ended.

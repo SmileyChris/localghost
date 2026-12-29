@@ -106,11 +106,13 @@ def _listening(session: Session) -> bool:
 def _still_going(session: Session) -> bool:
     """Whether there is a run to leave, and not an end that is still to be read.
 
-    Logging out deletes the socket of a run that goes on, as in tmux. That of one
-    that is over stays until its supervisor goes too.
+    Logging out deletes the socket of a run that goes on, as in tmux. A supervisor
+    that is done deletes its own, but only after it has settled the record.
     """
-    deleted = not os.path.exists(session.socket)
-    return _listening(session) or deleted and alive(session)
+    if os.path.exists(session.socket):
+        return _listening(session)
+    record = read_session(session.id)
+    return record is not None and alive(record)
 
 
 def _hung_up(session: Session) -> Outcome:

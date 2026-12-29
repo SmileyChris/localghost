@@ -365,6 +365,26 @@ def test_ctrl_z_waits_for_an_end_that_is_on_its_way(
     assert _finished(result) == attach.Outcome(3)
 
 
+@pytest.mark.parametrize("settle", [sessions.mark_ended, sessions.discard_by_id])
+def test_ctrl_z_finds_the_end_while_the_supervisor_is_still_going(
+    terminal, no_signal_handlers, tmp_path, settle
+) -> None:
+    """It settles the record, deletes its socket, and only then exits."""
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"))
+    client, server = socket.socketpair()
+    result = _relay_in_background(client, session)
+    server.recv(65536)
+    settle(session.id)
+
+    terminal.press(b"\x1a")
+    time.sleep(0.3)
+    with contextlib.suppress(OSError):
+        server.sendall(supervisor.control(supervisor.EXIT, status=3, message=None))
+    server.close()
+
+    assert _finished(result) == attach.Outcome(3)
+
+
 def test_ctrl_z_leaves_a_run_at_once_however_much_is_unread(
     terminal, no_signal_handlers, printing, tmp_path
 ) -> None:

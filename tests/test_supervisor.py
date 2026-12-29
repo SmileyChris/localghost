@@ -380,6 +380,16 @@ def test_keys_typed_as_a_run_ends_are_not_taken_for_leaving(
     assert sessions.read(session.id) is None
 
 
+def test_its_record_is_settled_before_its_socket_goes(supervised, tmp_path) -> None:
+    """Between the two, a run that was over looked like one that goes on."""
+    path, session = supervised(_plan(tmp_path, (sys.executable, "-c", "print('bye')")))
+    _Connection(path).close()
+
+    _eventually(lambda: not os.path.exists(path))
+
+    assert sessions.read(session.id).pid is None
+
+
 @pytest.mark.parametrize("told", [False, True])
 def test_only_one_that_was_told_to_stop_can_be_restored(
     supervised, tmp_path, monkeypatch, told
