@@ -52,6 +52,7 @@ _CTRL_C = 0x03
 _CTRL_Z = 0x1a
 _POLL_SECONDS = 0.1
 _CONNECT_SECONDS = 15.0
+_HANG_UP_SECONDS = 0.1
 _FOLLOW_SECONDS = 0.1
 _TAIL_LINES = 40
 
@@ -92,20 +93,35 @@ def _readiness_probe(port: int, isolated: bool) -> Callable[[], bool]:
     return statusbar.tcp_probe(port)
 
 
-def _hung_up(path: str) -> Outcome:
+def _hung_up(session: Session) -> Outcome:
     """The supervisor closed the connection without saying how the run ended.
 
     While it still listens, that can only be because this terminal fell too far
     behind. A socket of another type finds that out without connecting, which
     could end a run started by 4.10.0 or earlier.
+
+    Otherwise the run is over, and nothing says how: it ended or was stopped
+    since this terminal fell behind, or the supervisor was killed. An application
+    that ignores SIGHUP can outlive that, so only the run is said to have ended.
     """
+    # One that is killed hangs up a moment before it stops listening.
+    time.sleep(_HANG_UP_SECONDS)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as other:
-        if other.connect_ex(path) != errno.EPROTOTYPE:
-            return Outcome(None)
-    return Outcome(None, "This terminal fell too far behind the application's output.")
+        if other.connect_ex(session.socket) == errno.EPROTOTYPE:
+            return Outcome(
+                None, "This terminal fell too far behind the application's output."
+            )
+    # The output may have stopped part way through a line.
+    _write_all(sys.stdout.fileno(), b"\r\n")
+    message = f"this run of {session.name} has ended"
+    # `sessions logs` needs the record, which goes when a run is stopped, or ends
+    # with a terminal attached.
+    if read_session(session.id):
+        message += f"; read its output with: {COMMAND} sessions logs {session.name}"
+    return Outcome(1, message)
 
 
-def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
+def _relay(connection: socket.socket, session: Session, *, bar: bool) -> Outcome:
     """Join the terminal to the supervisor until the run ends or the user leaves.
 
     The terminal is raw, so the application's own terminal decides what keys
@@ -132,7 +148,6 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
     saved = termios.tcgetattr(stdin)
     tty.setraw(stdin, termios.TCSADRAIN)
     try:
-        path = connection.getpeername()
         connection.sendall(
             supervisor.control(
                 supervisor.HELLO,
@@ -172,7 +187,7 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
             if connection in readable:
                 data = connection.recv(1 << 16)
                 if not data:
-                    return _hung_up(path)
+                    return _hung_up(session)
                 for kind, payload in reader.feed(data):
                     if kind == supervisor.OUTPUT:
                         _write_all(stdout, payload)
@@ -182,7 +197,7 @@ def _relay(connection: socket.socket, *, bar: bool) -> Outcome:
                     elif kind == supervisor.REFUSED:
                         return Outcome(1, json.loads(payload)["message"])
     except ConnectionError:
-        return _hung_up(path)
+        return _hung_up(session)
     except OSError:
         # The terminal went away.
         return Outcome(None)
@@ -299,7 +314,7 @@ def run_supervised(
             ).encode()
         )
         process.stdin.close()
-        return _relay(_connect(path, process, log), bar=bar)
+        return _relay(_connect(path, process, log), session, bar=bar)
 
 
 def attach(
@@ -325,7 +340,7 @@ def attach(
         detachable=True,
     ):
         if connection is not None:
-            return _relay(connection, bar=bar)
+            return _relay(connection, session, bar=bar)
         return _follow_log(session)
 
 

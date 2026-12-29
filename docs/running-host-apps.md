@@ -316,7 +316,9 @@ another terminal.
 
 The application never waits for your terminal either. One that falls more than
 1 MB behind its output, because it was paused or its connection stalled, is
-detached and told so. `sessions logs` has what it missed.
+detached and told so. `sessions logs` has what it missed. If the run is over by
+the time the terminal is back, or the background process was killed, localghost
+can only say that the run has ended, and exits with status 1.
 
 Ctrl+C and Ctrl+Z are not passed to the application, and everything else you
 type is. Attaching to an application started with `--detach` shows its output

@@ -1,5 +1,6 @@
 """The terminal's side of a supervised run, on a real pseudo-terminal."""
 
+import errno
 import fcntl
 import json
 import os
@@ -106,12 +107,12 @@ def _pair(script=lambda *a: None) -> tuple[socket.socket, _FakeSupervisor]:
     return client, fake
 
 
-def _relay_in_background(client, bar=False) -> dict:
+def _relay_in_background(client, session=None, bar=False) -> dict:
     """Run the relay on a thread; handlers are stubbed as only main can set them."""
     result: dict = {}
 
     def run() -> None:
-        result["outcome"] = attach._relay(client, bar=bar)
+        result["outcome"] = attach._relay(client, session, bar=bar)
 
     thread = threading.Thread(target=run, daemon=True)
     result["thread"] = thread
@@ -225,16 +226,26 @@ def test_a_refusal_is_reported(terminal, no_signal_handlers) -> None:
     assert _finished(_relay_in_background(client)) == attach.Outcome(1, "too old")
 
 
-def test_losing_the_supervisor_counts_as_leaving(
-    terminal, no_signal_handlers
+_ENDED = (
+    "this run of demo has ended; read its output with: localghost sessions logs demo"
+)
+
+
+def test_losing_the_supervisor_means_the_run_has_ended(
+    terminal, no_signal_handlers, tmp_path
 ) -> None:
-    client, fake = _pair()
-    result = _relay_in_background(client)
-    _eventually(lambda: fake.kinds(supervisor.HELLO))
+    def script(connection, kind, payload) -> None:
+        connection.sendall(supervisor.frame(supervisor.OUTPUT, b"part of a li"))
+        connection.shutdown(socket.SHUT_RDWR)
 
-    fake.connection.shutdown(socket.SHUT_RDWR)
+    client, _ = _pair(script)
+    session = _session(tmp_path, socket=str(tmp_path / "gone.sock"))
 
-    assert _finished(result).status is None
+    outcome = _finished(_relay_in_background(client, session))
+
+    assert outcome == attach.Outcome(1, _ENDED)
+    # What is said about it starts a line of its own.
+    assert terminal.shown().endswith(b"part of a li\r\n")
 
 
 @pytest.fixture
@@ -265,11 +276,11 @@ _FELL_BEHIND = "This terminal fell too far behind the application's output."
 
 
 def test_a_terminal_too_far_behind_is_told_why_it_was_detached(
-    terminal, no_signal_handlers, printing
+    terminal, no_signal_handlers, printing, tmp_path
 ) -> None:
     """It was told what Ctrl+Z is answered with, and left to guess."""
     path, application = printing
-    result = _relay_in_background(_connected(path))
+    result = _relay_in_background(_connected(path), _session(tmp_path, socket=path))
 
     # More than the supervisor holds back, and nothing reads the terminal yet.
     for _ in range(2 * supervisor._CLIENT_BACKLOG // 4096):
@@ -291,7 +302,7 @@ def test_a_key_that_finds_the_connection_closed_is_told_why_as_well(
     client = _connected(path)
     listener.accept()[0].close()
 
-    outcome = attach._relay(client, bar=False)
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
 
     connected_again = select.select([listener], [], [], 0)[0]
     listener.close()
@@ -311,7 +322,27 @@ def test_a_supervisor_that_is_gone_is_not_blamed_on_the_terminal(
     listener.close()
     connection.close()
 
-    assert attach._relay(client, bar=False) == attach.Outcome(None)
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
+
+    assert outcome == attach.Outcome(1, _ENDED)
+
+
+def test_a_supervisor_that_is_going_is_not_blamed_on_the_terminal_either(
+    terminal, no_signal_handlers, tmp_path, monkeypatch
+) -> None:
+    """One that is killed hangs up a moment before it stops listening."""
+    path = str(tmp_path / "demo.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    client = _connected(path)
+    listener.accept()[0].close()
+    monkeypatch.setattr(attach.time, "sleep", lambda seconds: listener.close())
+
+    outcome = attach._relay(client, _session(tmp_path, socket=path), bar=False)
+
+    listener.close()
+    assert outcome == attach.Outcome(1, _ENDED)
 
 
 def test_a_signal_to_the_client_is_passed_on(terminal) -> None:
@@ -326,7 +357,7 @@ def test_a_signal_to_the_client_is_passed_on(terminal) -> None:
     client, fake = _pair(script)
 
     # On the main thread, where a signal handler can be installed.
-    outcome = attach._relay(client, bar=False)
+    outcome = attach._relay(client, None, bar=False)
 
     assert outcome.status == 143
     assert json.loads(fake.kinds(supervisor.SIGNAL)[0]) == {"signal": "SIGTERM"}
@@ -386,7 +417,8 @@ def test_running_supervised_starts_records_and_relays(
     monkeypatch.setattr(attach.subprocess, "Popen", Process)
     monkeypatch.setattr(attach, "_connect", lambda path, process, log: "connection")
 
-    def relay(connection, *, bar):
+    def relay(connection, session, *, bar):
+        started["session"] = session
         started["spec"] = json.loads(os.read(started["read"], 65536))
         started["relayed"] = connection
         return attach.Outcome(None)
@@ -408,6 +440,7 @@ def test_running_supervised_starts_records_and_relays(
     assert started["command"][-1] == "localghost.supervisor"
     assert started["relayed"] == "connection"
     record = sessions.sessions()[0]
+    assert started["session"].id == record.id
     assert (record.pid, record.detached) == (os.getpid(), False)
     assert record.socket and started["spec"]["session"] == record.id
     assert started["spec"]["socket"] == record.socket
@@ -463,7 +496,7 @@ def test_attaching_to_a_supervised_run_relays(
     listener.bind(str(path))
     listener.listen()
     monkeypatch.setattr(
-        attach, "_relay", lambda connection, *, bar: attach.Outcome(7)
+        attach, "_relay", lambda connection, session, *, bar: attach.Outcome(7)
     )
 
     outcome = attach.attach(
@@ -474,6 +507,44 @@ def test_attaching_to_a_supervised_run_relays(
 
     listener.close()
     assert outcome.status == 7
+
+
+@pytest.mark.parametrize("on_record", [True, False])
+def test_a_run_that_goes_without_a_word_is_said_to_have_ended(
+    terminal, tmp_path, monkeypatch, on_record
+) -> None:
+    """It was said to be still running, with how to attach to it and stop it."""
+    from click.testing import CliRunner
+
+    from localghost import cli
+
+    (tmp_path / "demo.log").write_text("from the app\n")
+    path = str(tmp_path / "demo.sock")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    session = _session(tmp_path, socket=path)
+
+    def go() -> None:
+        connection, _ = listener.accept()
+        connection.recv(65536)
+        if not on_record:
+            sessions.discard(session)  # as `sessions stop` does
+        listener.close()
+        connection.close()
+
+    threading.Thread(target=go, daemon=True).start()
+    monkeypatch.setattr(cli, "supervised_run_available", lambda: True)
+
+    result = CliRunner().invoke(cli.cli, ["sessions", "attach", "demo"])
+    logs = CliRunner().invoke(cli.cli, ["sessions", "logs", "demo"])
+
+    told = "Error: this run of demo has ended"
+    if on_record:
+        told += "; read its output with: localghost sessions logs demo"
+    assert (result.output, result.exit_code) == (told + "\n", 1)
+    # It only names a command that has something to show.
+    assert (logs.exit_code == 0) is on_record
 
 
 def test_attaching_to_a_dead_socket_says_so(terminal, tmp_path) -> None:
@@ -564,17 +635,32 @@ def test_a_closed_terminal_counts_as_leaving(terminal, no_signal_handlers) -> No
     result = None
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(attach.os, "read", read)
-        result = attach._relay(client, bar=False)
+        result = attach._relay(client, None, bar=False)
 
     assert result.status is None and reads
 
 
-def test_a_failed_write_counts_as_leaving(terminal, no_signal_handlers) -> None:
-    client, fake = _pair()
-    fake.connection.close()
-    client.close()
+def test_a_terminal_that_cannot_be_written_to_counts_as_leaving(
+    terminal, no_signal_handlers
+) -> None:
+    """The run goes on without it, unlike one whose supervisor can't be reached."""
 
-    assert attach._relay(client, bar=False).status is None
+    def script(connection, kind, payload) -> None:
+        connection.sendall(supervisor.frame(supervisor.OUTPUT, b"from the app"))
+
+    client, _ = _pair(script)
+    real_write = os.write
+
+    def write(descriptor, data):
+        if descriptor == terminal.stdout.fileno():
+            raise OSError(errno.EIO, "Input/output error")
+        return real_write(descriptor, data)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(attach.os, "write", write)
+        outcome = attach._relay(client, None, bar=False)
+
+    assert outcome == attach.Outcome(None)
 
 
 # A forward: a background leader with only a log, under a bar that reads the

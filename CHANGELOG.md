@@ -23,6 +23,9 @@ uses [Semantic Versioning](https://semver.org/).
 - A terminal that falls too far behind an application's output, because it was
   paused or its connection stalled, is told that this is why it was detached. It
   got the same answer as Ctrl+Z does, with no reason.
+- When a run ends while its terminal is too far behind to be told how, or its
+  background process is killed, localghost says that it has ended and exits 1.
+  It said that the application was still running, and exited 0.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.
