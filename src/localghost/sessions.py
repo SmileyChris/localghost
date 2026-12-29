@@ -267,6 +267,9 @@ def alive(session: Session) -> bool:
         os.kill(session.pid, 0)
     except OSError:
         return False
+    if processes.exited(session.pid):
+        # Left uncollected, as by a terminal that is stuck writing.
+        return False
     if not session.identity:
         # An older record. Its number can't have lasted from before this boot,
         # and its process was there before the record was.

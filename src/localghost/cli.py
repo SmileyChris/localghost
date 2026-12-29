@@ -2962,8 +2962,7 @@ def _start_forward(name: str, port: int, *, detach: bool) -> Session:
     except OSError:
         discard_session(session)
         raise
-    # Reap it when it exits, or a terminal following it would keep seeing a
-    # zombie as alive.
+    # Reap it when it exits, however long a terminal goes on following it.
     threading.Thread(target=child.wait, daemon=True).start()
     try:
         # Only the pid: the leader may already be writing its route.

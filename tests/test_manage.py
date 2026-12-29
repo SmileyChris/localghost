@@ -619,6 +619,17 @@ def test_stopping_a_foreground_run_signals_only_its_process(tmp_path) -> None:
     assert sessions() == []
 
 
+def test_stopping_does_not_wait_for_a_process_to_be_collected(tmp_path) -> None:
+    """Its parent is the terminal that started it, which may be stuck."""
+    child = subprocess.Popen(["sleep", "30"])
+    session = _session(tmp_path, pid=child.pid, detached=False)
+
+    stop(session)
+
+    assert sessions() == []
+    assert child.wait(timeout=5) == -15
+
+
 @pytest.fixture
 def host_plan(monkeypatch, tmp_path) -> RunPlan:
     project = tmp_path / "demo"

@@ -42,16 +42,34 @@ def identity(pid: int) -> str:
     nothing either way.
     """
     if sys.platform.startswith("linux"):
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
-        except OSError:
-            return ""
-        # The command name, in parentheses, may itself hold spaces and ")".
-        fields = stat.rpartition(")")[2].split()
+        fields = _stat(pid)
         started = fields[19] if len(fields) > 19 else ""
     else:
         started = _output(["ps", "-o", "lstart=", "-p", str(pid)])
     return f"{boot_id()}:{started}" if started else ""
+
+
+def exited(pid: int) -> bool:
+    """Whether `pid` has ended and only its parent has yet to collect it.
+
+    Until then it keeps its number and its start time. False when that can't
+    be read, which says nothing either way.
+    """
+    if sys.platform.startswith("linux"):
+        fields = _stat(pid)
+        # One whose first thread has ended looks the same while others run on.
+        return len(fields) > 17 and fields[0] in "ZX" and int(fields[17]) < 2
+    return _output(["ps", "-o", "state=", "-p", str(pid)]).startswith("Z")
+
+
+def _stat(pid: int) -> list[str]:
+    """What Linux tells of `pid` after its name, or nothing if it can't be read."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+    except OSError:
+        return []
+    # The command name, in parentheses, may itself hold spaces and ")".
+    return stat.rpartition(")")[2].split()
 
 
 def started_after(pid: int, moment: float) -> bool:
