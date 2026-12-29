@@ -1,6 +1,7 @@
 """How an application is doing, as asked of the hub."""
 
 import contextlib
+import json
 import socket
 import threading
 import time
@@ -12,8 +13,9 @@ import pytest
 from localghost import health, processes
 from localghost.routes import Route
 
-# Before conftest puts a stand-in there for every test.
+# Before conftest puts stand-ins there for every test.
 ASK = health.ask
+WAIT_UNTIL_DROPPED = health.wait_until_dropped
 
 
 @pytest.fixture
@@ -92,6 +94,82 @@ def test_waiting_ends_for_one_that_stopped_and_one_that_answers(hub) -> None:
 
     assert found == {"up.localhost": True, "crashed.localhost": False}
     assert time.monotonic() - began < 5
+
+
+@pytest.fixture
+def hub_routes(monkeypatch):
+    """What a stand-in hub's API lists, the last of it from then on."""
+    answers: list[list[str]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            assert self.headers["Host"] == "traefik.localhost"
+            assert self.path.startswith("/api/http/routers?")
+            hostnames = answers.pop(0) if len(answers) > 1 else answers[0]
+            rules = [{"rule": f"Host(`{hostname}`)"} for hostname in hostnames]
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(rules).encode())
+
+        def log_message(self, *arguments) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("LOCALGHOST_HTTP_PORT", str(server.server_port))
+    yield answers
+    server.shutdown()
+    server.server_close()
+
+
+def test_it_waits_until_the_hub_has_dropped_every_route(hub_routes) -> None:
+    others = ["my-shop.localhost", "traefik.localhost"]
+    hub_routes += [
+        ["shop.localhost", "blog.localhost", *others],
+        ["blog.localhost", *others],
+        # Another service of the same Compose project.
+        ["mail.shop.localhost", *others],
+        others,
+        ["not asked for again"],
+    ]
+
+    WAIT_UNTIL_DROPPED(["shop.localhost", "blog.localhost"])
+
+    assert hub_routes == [["not asked for again"]]
+
+
+def test_a_route_that_stays_is_not_waited_for_forever(hub_routes, monkeypatch) -> None:
+    monkeypatch.setattr(health, "_DROPPED_SECONDS", 0.2)
+    hub_routes.append(["shop.localhost"])
+
+    WAIT_UNTIL_DROPPED(["shop.localhost"])
+
+
+def test_another_server_in_the_hubs_place_has_no_route_to_wait_for(
+    monkeypatch,
+) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setenv("LOCALGHOST_HTTP_PORT", str(server.getsockname()[1]))
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(4096)
+                page = "Nicht gefunden: für diese Seite".encode("latin-1")
+                connection.sendall(b"HTTP/1.1 404 Not Found\r\n\r\n" + page)
+
+        threading.Thread(target=answer).start()
+
+        WAIT_UNTIL_DROPPED(["shop.localhost"])
+
+
+def test_without_a_hub_there_is_no_route_to_wait_for(monkeypatch) -> None:
+    monkeypatch.setenv("LOCALGHOST_HTTP_PORT", "1")
+    began = time.monotonic()
+
+    WAIT_UNTIL_DROPPED(["shop.localhost"])
+
+    assert time.monotonic() - began < 1
 
 
 @pytest.mark.parametrize(

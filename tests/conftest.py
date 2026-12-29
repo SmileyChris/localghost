@@ -90,3 +90,4 @@ def no_hub_to_ask(monkeypatch: pytest.MonkeyPatch) -> None:
     server of its own.
     """
     monkeypatch.setattr(health, "ask", lambda hostname, *, secure: None)
+    monkeypatch.setattr(health, "wait_until_dropped", lambda hostnames: None)

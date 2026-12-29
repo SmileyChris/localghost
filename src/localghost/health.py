@@ -21,6 +21,8 @@ _GATEWAY_STATUSES = frozenset({502, 503, 504})
 _TIMEOUT = 2.0
 # How long a silent application is taken to be starting rather than stuck.
 STARTING_SECONDS = 30.0
+# The hub takes in what changes in Docker every two seconds at most.
+_DROPPED_SECONDS = 3.0
 
 RESPONDING = "responding"
 STARTING = "starting"
@@ -105,6 +107,41 @@ def wait(
         return True
 
     return _together(one, hostnames)
+
+
+def wait_until_dropped(hostnames: list[str]) -> None:
+    """Wait for the hub to notice that what served these has just been stopped.
+
+    Until it does, it passes requests on to an address where nothing is left to
+    refuse them, and they hang for ten seconds and more. The other services of a
+    Compose project have names under its own.
+    """
+    names = [f"{before}{hostname}`" for hostname in hostnames for before in "`."]
+    deadline = time.monotonic() + _DROPPED_SECONDS
+    while time.monotonic() < deadline:
+        routes = _hub_routes()
+        if not any(name in routes for name in names):
+            return
+        time.sleep(0.05)
+
+
+def _hub_routes() -> str:
+    """The routes the hub has right now, in its API's JSON; empty without a hub."""
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", hub_http_port(), timeout=_TIMEOUT
+    )
+    try:
+        connection.request(
+            "GET",
+            "/api/http/routers?per_page=10000",
+            headers={"Host": "traefik.localhost"},
+        )
+        # Without a hub, something else may be on its port.
+        return connection.getresponse().read().decode(errors="replace")
+    except (OSError, http.client.HTTPException):
+        return ""
+    finally:
+        connection.close()
 
 
 def _together(one: Callable[[str], object], hostnames: list[str]) -> dict:

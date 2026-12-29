@@ -35,6 +35,9 @@ uses [Semantic Versioning](https://semver.org/).
   and how the run ended after Ctrl+Z, another key or a resize. localghost said
   that the application was still running, and exited 0. It did so for any
   terminal while the route of an application that had ended was being removed.
+- `sessions stop` waits until the hub has dropped the route, usually a tenth of a
+  second. A request right after it could hang for 10 seconds or more, then get a
+  502 or a 504.
 - `run` works in a folder with braces in its path, where it ended in a traceback
   for a Django project with a virtualenv, and in one with `${`, where Docker
   refused to start the bridge.

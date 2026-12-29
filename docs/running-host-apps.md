@@ -365,9 +365,9 @@ session's by `docker compose ps`.
 `docker compose logs`; add `-f` to keep following either kind of session.
 
 `sessions stop` asks a host process to exit with `SIGTERM`, then force-quits it
-with `SIGKILL` after a ten second grace period, returning as soon as it exits;
-it reports an error and keeps
-the record if the process somehow survives. A session that exits on its own
+with `SIGKILL` after a ten second grace period, returning as soon as it has
+exited and the hub has dropped its route; it reports an error and keeps the
+record if the process somehow survives. A session that exits on its own
 loses its bridge the next time localghost runs, and its record (with its log)
 stays until the project runs again or is forgotten, unless a terminal showed
 within two seconds how it ended. `localghost hub down` continues to control only

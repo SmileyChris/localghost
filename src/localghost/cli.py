@@ -1432,7 +1432,7 @@ def sessions_stop(names: tuple[str, ...], stop_all: bool) -> None:
     targets = list({item.id: item for item in found}.values())
     if not targets:
         raise click.ClickException("no matching managed session")
-    stopped = 0
+    stopped = []
     failures = []
     for session in targets:
         # One stubborn process must not strand the sessions after it.
@@ -1441,9 +1441,10 @@ def sessions_stop(names: tuple[str, ...], stop_all: bool) -> None:
         except (click.ClickException, OSError) as exc:
             failures.append(str(exc))
         else:
-            stopped += 1
+            stopped.append(f"{session.name}.localhost")
     if stopped:
-        success(f"Stopped {stopped} session(s).")
+        health.wait_until_dropped(stopped)
+        success(f"Stopped {len(stopped)} session(s).")
     if failures:
         raise click.ClickException("; ".join(failures))
 

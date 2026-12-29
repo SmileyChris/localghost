@@ -273,10 +273,13 @@ def test_sessions_stop_all_continues_past_a_session_that_will_not_die(
     # Pin the order so the failing session is always attempted first.
     monkeypatch.setattr("localghost.cli.sessions", lambda: [stubborn, other])
     monkeypatch.setattr("localghost.cli.stop_session", _stop)
+    dropped = []
+    monkeypatch.setattr("localghost.health.wait_until_dropped", dropped.extend)
 
     result = CliRunner().invoke(cli, ["sessions", "stop", "--all"])
 
     assert stopped == [other.id], "a failure must not strand the other sessions"
+    assert dropped == ["other.localhost"], "the stubborn one keeps its route"
     assert result.exit_code != 0
     assert "did not stop" in result.output
 
