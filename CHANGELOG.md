@@ -146,6 +146,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `localghost status` and `sessions` list the other projects when one is in a
   folder you may not look into. On Python 3.13 and older they ended in a
   traceback, as `restart` and `sessions stop` did for that project.
+- A forward keeps going when the disk with its log is full. It ended as soon as
+  it had something to say, such as that its server was back.
 - A state file edited or damaged so that a value is of the wrong type, or a port
   out of range, no longer ends commands in a traceback. localghost does without
   the value, or names the session record or `tailscale.json` that is no use to it.

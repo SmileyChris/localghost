@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import contextlib
+import errno
+import io
 import socket
 import sys
 
@@ -108,6 +110,18 @@ def test_leader_raises_bridge_when_server_appears(tmp_path, capsys):
     ) in out
     assert f"forwarding to {PORT}, held by ~/dev/lab/gulch" in out
     assert out.count("forwarding to") == 1
+
+
+def test_a_log_on_a_full_disk_does_not_end_the_forward(tmp_path):
+    class Full(io.StringIO):
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    session = _forward(tmp_path)
+    script = Script([NOTHING, GULCH] + [NOTHING] * 14 + [GULCH, GULCH])
+    with contextlib.redirect_stdout(Full()):
+        assert _run(session, script) == 0
+    assert script.bridge == ["up", "down", "up", "down"]
 
 
 def test_leader_writes_the_bridge_yaml_while_up(tmp_path):

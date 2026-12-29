@@ -157,7 +157,9 @@ def _load(
 
 
 def _say(line: str) -> None:
-    print(line, flush=True)
+    # This goes to the log. That its disk is full is no reason to stop forwarding.
+    with contextlib.suppress(OSError):
+        print(line, flush=True)
 
 
 class _Leader:
