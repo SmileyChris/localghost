@@ -351,6 +351,13 @@ def test_bridge_keeps_a_dollar_sign_in_the_project_path():
     assert "io.localghost.source-path=/work/pay$${ment" in labels
 
 
+def test_bridge_stops_at_once():
+    # Asked nicely, Caddy waits five seconds for a connection that the hub opened
+    # and never used, long after the application has gone.
+    bridge = runner.create_run_bridge_compose("demo", 8123)["services"]["bridge"]
+    assert bridge["stop_signal"] == "SIGKILL"
+
+
 def test_bridge_health_follows_the_application_port():
     # The hub drops the route of a container that is not healthy, so the ghost
     # page takes over when the application dies instead of a bare 502. The

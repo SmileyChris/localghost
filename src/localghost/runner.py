@@ -821,6 +821,9 @@ def create_run_bridge_compose(
     )
     service["extra_hosts"] = CommentedSeq(["host.docker.internal:host-gateway"])
     service["restart"] = "no"
+    # Asked nicely, Caddy waits five seconds for a connection that the hub opened and
+    # never used. By then the application has gone, so there is nothing to finish.
+    service["stop_signal"] = "SIGKILL"
     service["healthcheck"] = _bridge_healthcheck(host_port)
     service["networks"] = CommentedSeq([PROXY_NETWORK])
     labels = [

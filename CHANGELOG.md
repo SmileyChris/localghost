@@ -14,6 +14,8 @@ uses [Semantic Versioning](https://semver.org/).
   long a request could hang that was sent while the container was being stopped. A
   server that is too busy to accept a connection in that time gets a 504 for it, as
   one on the host already got a 502.
+- Stopping an application takes under a second. When its page had just been loaded,
+  removing its route took five seconds more.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 
