@@ -772,21 +772,35 @@ def _bridge_healthcheck(host_port: int) -> CommentedMap:
     a container that is not healthy, so the hub's ghost page takes over. The
     probe connects the way the proxy does, to the same host and port.
 
-    Slow on purpose: a connect every ten seconds costs next to nothing per
+    Slow on purpose: a check every ten seconds costs next to nothing per
     bridge, and two failures in a row mean an application that reloads in a
-    moment keeps its route. `start_interval` checks every second until the
-    first pass so a new bridge is not held back a whole interval.
+    moment keeps its route.
+
+    Until the first pass one check follows the other, for the route of an
+    application to be there as soon as it listens. After two minutes it is taken
+    for one that may never do so, and checked like the rest. Starting a check
+    costs Docker far more than the connect in it, so each tries for about a
+    second.
+
+    That is nine when connects go unanswered, and the timeout is longer still:
+    Docker would kill the shell and leave its `nc`, which nothing in the
+    container clears away once it has ended.
     """
+    connect = f"nc -z -w 1 host.docker.internal {host_port}"
     return CommentedMap(
         {
             "test": CommentedSeq(
-                ["CMD", "nc", "-z", "-w", "1", "host.docker.internal", str(host_port)]
+                [
+                    "CMD-SHELL",
+                    f"for _ in 1 2 3 4 5 6 7 8; do {connect} && exit; sleep .1; done; "
+                    "exit 1",
+                ]
             ),
             "interval": "10s",
-            "timeout": "2s",
+            "timeout": "10s",
             "retries": 2,
-            "start_period": "30s",
-            "start_interval": "1s",
+            "start_period": "2m",
+            "start_interval": "100ms",
         }
     )
 

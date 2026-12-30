@@ -16,6 +16,9 @@ uses [Semantic Versioning](https://semver.org/).
   one on the host already got a 502.
 - Stopping an application takes under a second. When its page had just been loaded,
   removing its route took five seconds more.
+- The route of an application is there a tenth of a second after the application
+  listens, for one that takes up to two minutes to start. It could take a second, and
+  ten once the application had been starting for half a minute.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

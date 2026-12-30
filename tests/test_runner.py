@@ -1,8 +1,10 @@
 import contextlib
 import json
 import os
+import re
 import signal
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -358,29 +360,54 @@ def test_bridge_stops_at_once():
     assert bridge["stop_signal"] == "SIGKILL"
 
 
-def test_bridge_health_follows_the_application_port():
+@pytest.mark.parametrize(
+    ("listens_at", "tries", "healthy"), [(1, 1, True), (4, 4, True), (99, 8, False)]
+)
+def test_bridge_health_follows_the_application_port(
+    tmp_path, listens_at, tries, healthy
+):
     # The hub drops the route of a container that is not healthy, so the ghost
     # page takes over when the application dies instead of a bare 502. The
     # probe connects the way the proxy does, to the same host and port.
+    asked = tmp_path / "asked"
+    connect = tmp_path / "nc"
+    connect.write_text(
+        f'#!/bin/sh\necho "$@" >>{asked}\n[ $(wc -l <{asked}) -ge {listens_at} ]\n'
+    )
+    connect.chmod(0o755)
+    bridge = runner.create_run_bridge_compose("demo", 8123)["services"]["bridge"]
+    kind, probe = bridge["healthcheck"]["test"]
+    assert kind == "CMD-SHELL"
+
+    found = subprocess.run(
+        ["sh", "-c", probe], env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    )
+
+    assert (found.returncode == 0) is healthy
+    assert asked.read_text().splitlines() == (
+        ["-z -w 1 host.docker.internal 8123"] * tries
+    )
+
+
+def test_bridge_health_is_slow_to_flap_and_quick_to_start():
     bridge = runner.create_run_bridge_compose("demo", 8123)["services"]["bridge"]
     health = bridge["healthcheck"]
-    assert list(health["test"]) == [
-        "CMD",
-        "nc",
-        "-z",
-        "-w",
-        "1",
-        "host.docker.internal",
-        "8123",
-    ]
-    # Cheap and slow to flap: a dev server that reloads in a moment must not
-    # lose its route, and the first check after startup must not wait a full
-    # interval.
+    # A dev server that reloads in a moment must not lose its route.
     assert health["interval"] == "10s"
-    assert health["timeout"] == "2s"
     assert health["retries"] == 2
-    assert health["start_interval"] == "1s"
-    assert "start_period" in health
+    # While it starts, one check follows the other. Many a build takes a minute.
+    assert health["start_interval"] == "100ms"
+    assert health["start_period"] == "2m"
+
+
+def test_bridge_health_check_ends_by_itself():
+    # Docker kills the shell of one that takes too long, but not what that started.
+    # Nothing in the container clears it away, so the dead processes would pile up.
+    bridge = runner.create_run_bridge_compose("demo", 8123)["services"]["bridge"]
+    health = bridge["healthcheck"]
+    tries = len(re.search(r"for _ in ([\d ]+);", health["test"][1]).group(1).split())
+    # What each takes with a server that doesn't answer, and the wait after it.
+    assert tries * (1 + 0.1) < int(health["timeout"].removesuffix("s"))
 
 
 def test_collision_inspects_any_router(monkeypatch):
