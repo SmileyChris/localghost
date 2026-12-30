@@ -37,7 +37,7 @@ services:
       - --providers.plugin.localghostCA.dockerendpoint=unix:///var/run/docker.sock
       - --providers.plugin.localghostCA.network=localghost
       - --providers.plugin.localghostCA.storagepath=/var/lib/localghost-ca
-      - --providers.plugin.localghostCA.pollinterval=250ms
+      - --providers.plugin.localghostCA.pollinterval=1s
       - --providers.plugin.localghostCA.domainsuffix=localhost
       - --providers.plugin.localghostCA.leaflifetime=24h
       - --providers.plugin.localghostCA.renewbefore=6h
@@ -46,7 +46,7 @@ services:
       - --providers.plugin.localghostTailnetCA.dockerendpoint=unix:///var/run/docker.sock
       - --providers.plugin.localghostTailnetCA.network=localghost
       - --providers.plugin.localghostTailnetCA.storagepath=/var/lib/localghost-tailnet-ca
-      - --providers.plugin.localghostTailnetCA.pollinterval=250ms
+      - --providers.plugin.localghostTailnetCA.pollinterval=1s
       - --providers.plugin.localghostTailnetCA.domainsuffix=${LOCALGHOST_TAILSCALE_SUFFIX:?set LOCALGHOST_TAILSCALE_SUFFIX}
       - --providers.plugin.localghostTailnetCA.leaflifetime=24h
       - --providers.plugin.localghostTailnetCA.renewbefore=6h

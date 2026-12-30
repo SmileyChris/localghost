@@ -121,6 +121,11 @@ hostname and backend service as the HTTP router. The secure router selects the
 include both routers, so enabling or disabling the hub's HTTPS configuration
 does not require regenerating application configuration.
 
+The certificate provider follows Docker's events, as Traefik's own provider does,
+and issues a certificate as soon as a container starts. It asks for the list of
+containers only when something changed, and once a minute. Once a second it looks
+whether the registry of remembered hostnames changed.
+
 ## Host-native applications
 
 The CLI creates an ephemeral Caddy bridge for an HTTP process running directly

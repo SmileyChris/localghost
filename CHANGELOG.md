@@ -27,6 +27,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Stopping or replacing the hub no longer takes ten seconds more while a page is open
   that reloads by itself, or while anything else is still being answered. It waits a
   second for that, or two for a hub of an earlier version.
+- An idle hub leaves Docker alone. With trusted HTTPS on, it asked four times a second
+  what runs, and eight times with tailnet hosting. That kept Docker and the hub busy
+  with 8% to 40% of a processor core. Now Docker tells the hub of each change.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

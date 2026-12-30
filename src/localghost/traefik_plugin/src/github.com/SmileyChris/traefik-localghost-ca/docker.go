@@ -19,6 +19,8 @@ const (
 	maxMetadataDomains    = 32
 	maxMetadataLabelBytes = 4096
 	maxDockerResponse     = 16 << 20
+	// Everything that adds to ListOptedInContainers or takes from it.
+	changeFilters = `{"type":["container","network"],"event":["start","die","pause","unpause","connect","disconnect"]}`
 )
 
 var (
@@ -52,6 +54,7 @@ type DockerClient struct {
 	endpoint string
 	network  string
 	client   *http.Client
+	events   *http.Client
 }
 
 func NewDockerClient(endpoint, network string) (*DockerClient, error) {
@@ -62,19 +65,46 @@ func NewDockerClient(endpoint, network string) (*DockerClient, error) {
 	if socketPath == "" {
 		return nil, fmt.Errorf("docker endpoint socket path must not be empty")
 	}
+	dial := func(_ context.Context, _, _ string) (net.Conn, error) {
+		return net.Dial("unix", socketPath)
+	}
 	transport := &http.Transport{
-		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-			return net.Dial("unix", socketPath)
-		},
+		DialContext:       dial,
 		MaxIdleConns:      1,
 		IdleConnTimeout:   30 * time.Second,
 		DisableKeepAlives: false,
+	}
+	// The events never end, so only their beginning can be late.
+	stream := &http.Transport{
+		DialContext:           dial,
+		DisableKeepAlives:     true,
+		ResponseHeaderTimeout: 10 * time.Second,
 	}
 	return &DockerClient{
 		endpoint: socketPath,
 		network:  network,
 		client:   &http.Client{Transport: transport, Timeout: 10 * time.Second},
+		events:   &http.Client{Transport: stream},
 	}, nil
+}
+
+// Changes opens the stream on which Docker tells of what starts and stops, and
+// of what joins and leaves a network, with one line for each. It ends with ctx.
+func (d *DockerClient) Changes(ctx context.Context) (io.ReadCloser, error) {
+	url := "http://localhost/events?filters=" + urlQueryEscape(changeFilters)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating Docker request: %w", err)
+	}
+	resp, err := d.events.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Docker API request failed: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("Docker API returned status %d", resp.StatusCode)
+	}
+	return resp.Body, nil
 }
 
 func (d *DockerClient) ListOptedInContainers(ctx context.Context) ([]ContainerInfo, error) {

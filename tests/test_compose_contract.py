@@ -1,7 +1,15 @@
+import http.server
 import json
 import os
+import queue
+import socketserver
 import subprocess
-from collections.abc import Iterator
+import tempfile
+import threading
+import time
+import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from localghost.cli import LOCALGHOST_VERSION
@@ -449,6 +457,168 @@ def test_public_suffix_tailscale_overlay_serves_http_only() -> None:
         mount["target"] != "/var/lib/localghost-tailnet-ca"
         for mount in model["services"]["traefik"].get("volumes", [])
     )
+
+
+class StandInDocker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """What the hub's plugins ask of Docker, with a count of how often."""
+
+    daemon_threads = True
+
+    def __init__(self, path: Path) -> None:
+        self.projects: list[str] = []
+        self.lists = 0
+        self.followers: list[queue.Queue[str | None]] = []
+        super().__init__(str(path), StandInDockerHandler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def tell(self, event: str | None) -> None:
+        """Announce an event, or end the streams of events for None."""
+        followers = self.followers
+        if event is None:
+            self.followers = []
+        for follower in followers:
+            follower.put(event)
+
+    def settled(self) -> int:
+        """How often it was asked for a list, once that goes on for no longer."""
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            before = self.lists
+            time.sleep(1)
+            if self.lists == before:
+                return before
+        raise AssertionError("the hub asks Docker again and again")
+
+
+class StandInDockerHandler(http.server.BaseHTTPRequestHandler):
+    server: StandInDocker
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+        if self.path.startswith("/containers/json"):
+            self.server.lists += 1
+            self.wfile.write(json.dumps(self.containers()).encode())
+            return
+        follower: queue.Queue[str | None] = queue.Queue()
+        self.server.followers.append(follower)
+        while event := follower.get():
+            self.wfile.write(json.dumps({"Action": event}).encode() + b"\n")
+
+    def containers(self) -> list[dict]:
+        return [
+            {
+                "Id": name,
+                "State": "running",
+                "NetworkSettings": {"Networks": {"localghost": {}}},
+                "Labels": {
+                    "com.docker.compose.project": name,
+                    f"traefik.http.routers.{name}.rule": f"Host(`{name}.localhost`)",
+                    f"traefik.http.routers.{name}.service": name,
+                    f"traefik.http.routers.{name}.entrypoints": "traefik",
+                },
+            }
+            for name in self.server.projects
+        ]
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@contextmanager
+def traefik_with_plugin(folder: Path) -> Iterator[Callable[[], set[str]]]:
+    """Run Traefik with the certificate plugin, and yield what gives its routers."""
+    plugin = "--providers.plugin.localghostTailnetCA"
+    command = [
+        "docker",
+        "run",
+        "--detach",
+        "--security-opt=label=disable",
+        "--publish=127.0.0.1::8080",
+        f"--volume={ROOT}/src/localghost/traefik_plugin:/plugins-local:ro",
+        f"--volume={folder}:/docker:ro",
+        "traefik:v3.7.7",
+        "--api.insecure=true",
+        "--global.checknewversion=false",
+        "--global.sendanonymoususage=false",
+        "--providers.providersthrottleduration=100ms",
+        "--experimental.abortonpluginfailure=true",
+        "--experimental.localplugins.localghostTailnetCA.modulename="
+        "github.com/SmileyChris/traefik-localghost-tailnet-ca",
+        f"{plugin}.dockerendpoint=unix:///docker/docker.sock",
+        f"{plugin}.network=localghost",
+        f"{plugin}.pollinterval=400ms",
+        f"{plugin}.domainsuffix=wrk",
+        f"{plugin}.mode=http",
+        f"{plugin}.registrypath=/docker/registry",
+    ]
+    started = subprocess.run(command, check=True, capture_output=True, text=True)
+    container = started.stdout.strip()
+
+    def routers() -> set[str]:
+        published = subprocess.run(
+            ["docker", "port", container, "8080/tcp"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        with urllib.request.urlopen(f"http://{published}/api/http/routers") as found:
+            return {
+                router["name"].partition("@")[0]
+                for router in json.load(found)
+                if "localghost" in router["provider"]
+            }
+
+    try:
+        yield routers
+    except BaseException:
+        subprocess.run(["docker", "logs", container], check=False)
+        raise
+    finally:
+        subprocess.run(
+            ["docker", "rm", "--force", container], check=True, capture_output=True
+        )
+
+
+def eventually(check: Callable[[], bool], what: str) -> None:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            if check():
+                return
+        except OSError:
+            pass  # Not listening yet.
+        time.sleep(0.05)
+    raise AssertionError(what)
+
+
+def test_plugin_leaves_docker_alone_in_traefiks_interpreter() -> None:
+    """Traefik interprets the plugins, which isn't quite what `go test` compiles.
+
+    An idle hub used to ask Docker eight times a second what runs.
+    """
+    # Not tmp_path, whose name can be too long for a socket.
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        (folder / "registry").mkdir()
+        docker = StandInDocker(folder / "docker.sock")
+        with docker, traefik_with_plugin(folder) as routers:
+            eventually(lambda: bool(docker.followers), "events aren't followed")
+            before = docker.settled()
+
+            docker.projects = ["demo"]
+            docker.tell("start")
+            eventually(lambda: routers() == {"demo"}, "the start wasn't noticed")
+            assert docker.settled() > before
+
+            docker.projects = []
+            docker.tell(None)
+            eventually(lambda: routers() == set(), "the restart wasn't noticed")
+            before = docker.settled()
+
+            (folder / "registry" / "shop.json").write_text("{}")
+            eventually(lambda: docker.lists > before, "the registry wasn't noticed")
+            docker.settled()
 
 
 def hub_variants(registry: Path) -> Iterator[tuple[str, dict]]:

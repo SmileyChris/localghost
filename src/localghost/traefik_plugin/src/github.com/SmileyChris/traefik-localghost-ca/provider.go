@@ -3,6 +3,7 @@
 package traefik_localghost_ca
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,16 +24,25 @@ const (
 	baselineKey           = "baseline"
 	maxProjects           = 100
 	maxActiveCertificates = 256
+
+	// Compose starts and stops several containers together.
+	settleTime = 50 * time.Millisecond
+	// How often to look without a reason, in seconds: for certificates to
+	// renew, and for anything that Docker didn't tell of.
+	lookEvery = 60
 )
 
 type Config struct {
 	DockerEndpoint string `json:"dockerEndpoint,omitempty"`
 	Network        string `json:"network,omitempty"`
 	StoragePath    string `json:"storagePath,omitempty"`
-	PollInterval   string `json:"pollInterval,omitempty"`
-	DomainSuffix   string `json:"domainSuffix,omitempty"`
-	LeafLifetime   string `json:"leafLifetime,omitempty"`
-	RenewBefore    string `json:"renewBefore,omitempty"`
+	// PollInterval is how often to see whether RegistryPath changed. Docker
+	// tells of its own changes, and is asked this often only while its events
+	// can't be followed.
+	PollInterval string `json:"pollInterval,omitempty"`
+	DomainSuffix string `json:"domainSuffix,omitempty"`
+	LeafLifetime string `json:"leafLifetime,omitempty"`
+	RenewBefore  string `json:"renewBefore,omitempty"`
 	// RegistryPath points at the localghost CLI's ghost-page registry.
 	// Hostnames remembered there keep their certificates after their
 	// containers stop, so ghost pages serve warning-free over HTTPS.
@@ -51,7 +61,7 @@ func CreateConfig() *Config {
 		DockerEndpoint: "unix:///var/run/docker.sock",
 		Network:        "localghost-https-poc",
 		StoragePath:    "/var/lib/localghost-ca",
-		PollInterval:   "250ms",
+		PollInterval:   "1s",
 		DomainSuffix:   "localhost",
 		LeafLifetime:   "24h",
 		RenewBefore:    "6h",
@@ -95,8 +105,14 @@ type Provider struct {
 	lastSnapshot   []byte
 	dockerLost     bool
 
-	mu     sync.Mutex
-	cancel func()
+	// The last look that got an answer: when it was, by the clock on the wall,
+	// and how old the registry was then.
+	lookedAt     int64
+	registrySeen int64
+
+	mu        sync.Mutex
+	following bool // Docker is telling of its changes
+	cancel    func()
 }
 
 func New(_ context.Context, config *Config, name string) (*Provider, error) {
@@ -202,17 +218,88 @@ func (p *Provider) Stop() error {
 }
 
 func (p *Provider) loop(ctx context.Context, cfgChan chan<- json.Marshaler) {
+	changed := make(chan struct{}, 1)
+	go p.follow(ctx, changed)
 	p.publish(ctx, cfgChan)
 	ticker := time.NewTicker(p.pollInterval)
 	defer ticker.Stop()
+	again := false
 	for {
 		select {
-		case <-ticker.C:
+		case <-changed:
+			time.Sleep(settleTime)
 			p.publish(ctx, cfgChan)
+			// Docker tells that a container joined a network before its list
+			// says so.
+			again = true
+			ticker.Reset(p.pollInterval)
+		case <-ticker.C:
+			if again || p.due() {
+				again = false
+				p.publish(ctx, cfgChan)
+			}
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+// follow has the loop look at every change that Docker tells of.
+func (p *Provider) follow(ctx context.Context, changed chan struct{}) {
+	failed := false
+	for ctx.Err() == nil {
+		events, err := p.dockerClient.Changes(ctx)
+		if err == nil {
+			if failed {
+				fmt.Fprintf(os.Stderr, "localghostCA[%s]: following Docker's events again\n", p.name)
+				failed = false
+			}
+			p.setFollowing(true)
+			reader := bufio.NewReader(events)
+			for err == nil {
+				// Once before the first event: for what changed until now.
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+				_, err = reader.ReadBytes('\n')
+			}
+			p.setFollowing(false)
+			events.Close()
+		} else if !failed && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "localghostCA[%s]: can't follow Docker's events: %v; asking every %v instead\n", p.name, err, p.pollInterval)
+			failed = true
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func (p *Provider) setFollowing(following bool) {
+	p.mu.Lock()
+	p.following = following
+	p.mu.Unlock()
+}
+
+// due reports whether there may be something new that nobody told of.
+func (p *Provider) due() bool {
+	p.mu.Lock()
+	following := p.following
+	p.mu.Unlock()
+	since := time.Now().Unix() - p.lookedAt
+	return !following || since < 0 || since >= lookEvery || p.registryAge() != p.registrySeen
+}
+
+// registryAge changes with each hostname that is remembered or forgotten, since
+// the localghost CLI replaces files and never writes into one.
+func (p *Provider) registryAge() int64 {
+	if p.registryPath == "" {
+		return 0
+	}
+	info, err := os.Stat(p.registryPath)
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixNano()
 }
 
 func validateStorageDirectory(path string) error {
@@ -230,8 +317,10 @@ func (p *Provider) discoverContainers(ctx context.Context) ([]ContainerInfo, err
 }
 
 func (p *Provider) publish(ctx context.Context, cfgChan chan<- json.Marshaler) {
+	registry := p.registryAge()
 	containers, err := p.discoverContainers(ctx)
 	if err != nil {
+		p.lookedAt = 0
 		p.mu.Lock()
 		if !p.dockerLost {
 			fmt.Fprintf(os.Stderr, "localghostCA[%s]: Docker discovery lost: %v; retaining last snapshot\n", p.name, err)
@@ -240,6 +329,9 @@ func (p *Provider) publish(ctx context.Context, cfgChan chan<- json.Marshaler) {
 		p.mu.Unlock()
 		return
 	}
+	// Two statements: Yaegi v0.16.1 sets only the first of two fields.
+	p.lookedAt = time.Now().Unix()
+	p.registrySeen = registry
 
 	p.mu.Lock()
 	if p.dockerLost {
@@ -252,6 +344,7 @@ func (p *Provider) publish(ctx context.Context, cfgChan chan<- json.Marshaler) {
 		// ones: a container just kept off the tailnet must not stay on it.
 		if err := p.refreshCertificates(containers); err != nil {
 			fmt.Fprintf(os.Stderr, "localghostCA[%s]: %v; retaining last certificates\n", p.name, err)
+			p.lookedAt = 0
 		}
 	}
 	payload := &tlsPayload{certs: p.buildSnapshot(), routers: p.mirroredRouters(containers)}
