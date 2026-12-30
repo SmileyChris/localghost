@@ -15,16 +15,12 @@ header at the top would silently destroy it.
 from __future__ import annotations
 
 import contextlib
-import http.client
 import os
 import queue
 import shutil
 import signal
 import socket
-import ssl
 import threading
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 
 from .feedback import LIME, MINT
@@ -217,16 +213,6 @@ def tcp_probe(
 _GATEWAY_STATUSES = frozenset({502, 503, 504})
 
 
-class _ProxyElsewhere(urllib.request.ProxyHandler):
-    """Keeps this machine's URLs from a proxy, which would look on its own machine."""
-
-    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str) -> object:
-        host = req.host.partition(":")[0]
-        if host == "127.0.0.1" or host.rpartition(".")[2] == "localhost":
-            return None
-        return super().proxy_open(req, proxy, type)
-
-
 def http_probe(url: str, timeout: float = 1.0) -> Callable[[], bool]:
     """Readiness probe for a Compose application, which owns its own ports.
 
@@ -235,9 +221,25 @@ def http_probe(url: str, timeout: float = 1.0) -> Callable[[], bool]:
     answers, never who is on the other end, and a run before `localghost
     trust` would otherwise fail verification and spin forever.
     """
+    import http.client
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    class ProxyElsewhere(urllib.request.ProxyHandler):
+        """Keeps this machine's URLs from a proxy, which would ask its own machine."""
+
+        def proxy_open(
+            self, req: urllib.request.Request, proxy: str, type: str
+        ) -> object:
+            host = req.host.partition(":")[0]
+            if host == "127.0.0.1" or host.rpartition(".")[2] == "localhost":
+                return None
+            return super().proxy_open(req, proxy, type)
+
     context = ssl._create_unverified_context()
     opener = urllib.request.build_opener(
-        _ProxyElsewhere, urllib.request.HTTPSHandler(context=context)
+        ProxyElsewhere, urllib.request.HTTPSHandler(context=context)
     )
 
     def probe() -> bool:

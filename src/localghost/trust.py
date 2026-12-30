@@ -6,9 +6,7 @@ import hashlib
 import os
 import re
 import shutil
-import ssl
 import subprocess
-import tempfile
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -28,6 +26,8 @@ class PublicCertificate:
 
     @classmethod
     def parse(cls, value: bytes) -> PublicCertificate:
+        import ssl
+
         try:
             text = value.decode("ascii")
         except UnicodeDecodeError as exc:
@@ -100,6 +100,8 @@ class MkcertInstaller:
         self.which = which
 
     def _run(self, action: str) -> None:
+        import tempfile
+
         executable = require_mkcert(self.which)
         # mkcert does not accept a certificate path: it always reads the exact
         # filename CAROOT/rootCA.pem. Stage only the selected public root so

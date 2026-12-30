@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from localghost import registry
-from localghost.cli import LOCALGHOST_VERSION, cli
+from localghost.cli import cli
 from localghost.runner import RunPlan
 from localghost.sessions import create
 from localghost.sessions import sessions as sessions_list
@@ -22,7 +23,7 @@ def test_version_is_machine_readable() -> None:
     result = CliRunner().invoke(cli, ["--version"])
 
     assert result.exit_code == 0, result.output
-    assert result.output == f"{LOCALGHOST_VERSION}\n"
+    assert result.output == f"{version('localghost')}\n"
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="Linux only")

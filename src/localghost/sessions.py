@@ -15,7 +15,6 @@ import subprocess
 import time
 import uuid
 from collections.abc import Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
@@ -764,6 +763,8 @@ def reap(starting: str | None = None) -> int:
 
 
 def _reap(starting: str | None) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+
     _note_reboot(starting)
     # ponytail: runs only when the CLI is used, so the record keeps saying
     # running and the idle bridge stays until then. A bridge made before the

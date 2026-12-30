@@ -4,8 +4,10 @@ import os
 import signal
 import socket
 import stat
+import sys
 import threading
 import time
+import urllib.request
 from contextlib import nullcontext
 from http.client import IncompleteRead, RemoteDisconnected
 from io import BytesIO
@@ -333,7 +335,7 @@ def test_api_auth_key_and_dns_calls(monkeypatch) -> None:
         requests.append(request)
         return Response(json.dumps(next(responses)).encode())
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     api = API.authenticate("client", "secret")
     assert api.create_auth_key("example.com", "tag:localghost") == "tskey-auth-test"
     assert api.split_dns("example.com") == {"corp": ["100.1.1.1"]}
@@ -354,7 +356,7 @@ def test_api_auth_key_and_dns_calls(monkeypatch) -> None:
 def test_api_reports_http_and_network_errors(monkeypatch) -> None:
     error = HTTPError("url", 500, "Server Error", {}, BytesIO(b"broken"))
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(error),
     )
@@ -397,7 +399,7 @@ def test_auth_key_tag_rejection_points_at_the_policy_file(monkeypatch) -> None:
         BytesIO(b"requested tags [tag:localghost] are invalid or not permitted"),
     )
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(error),
     )
@@ -410,7 +412,7 @@ def test_auth_key_tag_rejection_points_at_the_policy_file(monkeypatch) -> None:
 def test_auth_key_forbidden_names_the_missing_scope(monkeypatch) -> None:
     error = HTTPError("url", 403, "Forbidden", {}, BytesIO(b"denied"))
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(error),
     )
@@ -421,7 +423,7 @@ def test_auth_key_forbidden_names_the_missing_scope(monkeypatch) -> None:
 def test_dns_forbidden_names_the_missing_scope(monkeypatch) -> None:
     error = HTTPError("url", 403, "Forbidden", {}, BytesIO(b"denied"))
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(error),
     )
@@ -447,7 +449,7 @@ def _fake_keyring(stored: dict) -> SimpleNamespace:
 
 def test_credential_round_trip_uses_the_system_keyring(monkeypatch) -> None:
     stored: dict = {}
-    monkeypatch.setattr(tailscale_module, "keyring", _fake_keyring(stored))
+    monkeypatch.setitem(sys.modules, "keyring", _fake_keyring(stored))
     assert tailscale_module.store_credential("id", "secret") is True
     assert stored
     assert all(service == "localghost-tailscale" for service, _ in stored)
@@ -463,8 +465,8 @@ def test_credential_helpers_survive_a_missing_keyring_backend(monkeypatch) -> No
     def broken(*args, **kwargs):
         raise KeyringError("no backend")
 
-    monkeypatch.setattr(
-        tailscale_module,
+    monkeypatch.setitem(
+        sys.modules,
         "keyring",
         SimpleNamespace(
             set_password=broken, get_password=broken, delete_password=broken
@@ -499,7 +501,7 @@ def test_fetch_public_root_success_and_failure(monkeypatch) -> None:
         return Response(CERTIFICATE_PEM)
 
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         open_root,
     )
@@ -509,7 +511,7 @@ def test_fetch_public_root_success_and_failure(monkeypatch) -> None:
     assert requests[0].full_url.startswith("http://100.64.0.10/")
     assert requests[0].get_header("Host") == "localghost.tail1234"
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(URLError("offline")),
     )
@@ -528,7 +530,7 @@ def test_a_gateway_that_hangs_up_is_passed_over(monkeypatch, failure) -> None:
             raise answer
         return answer
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     assert tailscale_module.fetch_public_root("tail1234") == b"root"
     hub = TailnetHub("localghost-wrk.tail.ts.net", ("100.64.0.10", "fd7a::1"))
     assert tailscale_module.describe_hub(hub).suffix == "wrk"
@@ -536,7 +538,7 @@ def test_a_gateway_that_hangs_up_is_passed_over(monkeypatch, failure) -> None:
 
 def test_fetch_public_root_rejects_an_oversized_response(monkeypatch) -> None:
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: Response(b"x" * (65536 + 1)),
     )
@@ -551,8 +553,8 @@ def test_delete_credential_attempts_every_name(monkeypatch) -> None:
         attempted.append(name)
         raise KeyringError("locked")
 
-    monkeypatch.setattr(
-        tailscale_module,
+    monkeypatch.setitem(
+        sys.modules,
         "keyring",
         SimpleNamespace(delete_password=delete),
     )
@@ -565,7 +567,7 @@ def test_request_handles_empty_and_invalid_responses(
     monkeypatch, payload, message
 ) -> None:
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: Response(payload),
     )
@@ -580,7 +582,7 @@ def test_request_handles_empty_and_invalid_responses(
         ) == {}
 
     monkeypatch.setattr(
-        tailscale_module.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *args, **kwargs: (_ for _ in ()).throw(URLError("offline")),
     )
@@ -1008,7 +1010,7 @@ def test_a_refused_dns_change_leaves_nothing_to_restore(monkeypatch, tmp_path) -
         asked.append(request)
         raise HTTPError("url", 403, "Forbidden", {}, BytesIO(b"denied"))
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
     monkeypatch.setattr(
         cli_module.TailscaleAPI,
         "update_split_dns",
@@ -2219,7 +2221,7 @@ def test_fetch_public_root_falls_back_to_the_hub_hostname(monkeypatch) -> None:
         requests.append(request)
         return Response(CERTIFICATE_PEM)
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", open_root)
+    monkeypatch.setattr(urllib.request, "urlopen", open_root)
 
     assert tailscale_module.fetch_public_root("tail1234") == CERTIFICATE_PEM
     assert requests[0].full_url.startswith("http://localghost.tail1234/")
@@ -2236,7 +2238,7 @@ def test_fetch_public_root_falls_back_to_the_deprecated_trust_host(
             raise HTTPError(request.full_url, 404, "", {}, None)
         return Response(CERTIFICATE_PEM)
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", open_root)
+    monkeypatch.setattr(urllib.request, "urlopen", open_root)
 
     assert (
         tailscale_module.fetch_public_root("tail1234", ("100.64.0.10",))
@@ -2732,7 +2734,7 @@ def test_describe_hub_asks_the_gateway_at_its_tailnet_address(monkeypatch) -> No
         payload = {"suffix": "wrk", "root": CERTIFICATE_PEM.decode()}
         return Response(json.dumps(payload).encode())
 
-    monkeypatch.setattr(tailscale_module.urllib.request, "urlopen", open_hub)
+    monkeypatch.setattr(urllib.request, "urlopen", open_hub)
     hub = TailnetHub("localghost-wrk.tail.ts.net", ("100.64.0.10", "fd7a::1"))
 
     described = tailscale_module.describe_hub(hub)

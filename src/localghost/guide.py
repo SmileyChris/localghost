@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-import importlib.resources as resources
 import re
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 import click
 
 from .feedback import COMMAND
 
-CARDS = resources.files("localghost") / "guide_cards"
+if TYPE_CHECKING:
+    from importlib.resources.abc import Traversable
+
+CARDS = "guide_cards"
 # Links to the pages in the repository's `docs/`, which the package holds copies of.
-DOCS = resources.files("localghost") / "docs"
+DOCS = "docs"
 
 # Each topic is `guide_cards/<topic>.md`; the overview lists them in this order.
 TOPICS = {
@@ -37,9 +40,15 @@ PAGES = (
 )
 
 
+def packaged(folder: str) -> Traversable:
+    import importlib.resources
+
+    return importlib.resources.files("localghost") / folder
+
+
 def render(card: str, *, command: str = COMMAND) -> str:
     """A card's text, showing localghost the way it was invoked."""
-    text = (CARDS / f"{card}.md").read_text(encoding="utf-8")
+    text = (packaged(CARDS) / f"{card}.md").read_text(encoding="utf-8")
     listed = {**TOPICS, "docs": "the full docs, by section"}
     width = max(map(len, listed))
     topics = "\n".join(
@@ -100,7 +109,7 @@ def docs(page: str, section: str | None = None) -> str:
 
 
 def _page(page: str) -> str:
-    text = (DOCS / f"{page}.md").read_text(encoding="utf-8")
+    text = (packaged(DOCS) / f"{page}.md").read_text(encoding="utf-8")
     # The name's two colours, which only the site can show.
     return re.sub(r'<span class="brand-accent">(.*?)</span>', r"\1", text)
 

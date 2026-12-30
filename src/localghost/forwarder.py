@@ -15,7 +15,6 @@ can be said for telling it to listen on `0.0.0.0`.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import ipaddress
 import socket
@@ -23,8 +22,12 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 from .ports import Listener
+
+if TYPE_CHECKING:
+    import asyncio
 
 _BUFFER = 65536
 
@@ -134,6 +137,8 @@ async def _shut(writer: asyncio.StreamWriter) -> None:
     with contextlib.suppress(OSError, RuntimeError):
         writer.close()
     with contextlib.suppress(Exception):
+        import asyncio
+
         await asyncio.wait_for(writer.wait_closed(), timeout=5)
 
 
@@ -169,6 +174,8 @@ class _Relay:
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        import asyncio
+
         try:
             upstream_r, upstream_w = await asyncio.open_connection(
                 self._target.host, self._target.port
@@ -189,6 +196,8 @@ class _Relay:
             await _shut(upstream_w)
 
     async def _serve(self) -> None:
+        import asyncio
+
         try:
             server = await asyncio.start_server(
                 self._handle,
@@ -234,6 +243,8 @@ class _Relay:
                 await asyncio.wait_for(server.wait_closed(), timeout=5)
 
     def start(self) -> None:
+        import asyncio
+
         def run() -> None:
             loop = asyncio.new_event_loop()
             self._loop = loop
@@ -264,6 +275,14 @@ class _Relay:
         with contextlib.suppress(RuntimeError):
             loop.call_soon_threadsafe(release)
         thread.join(timeout=5)
+
+
+def prepare() -> None:
+    """Import what `forwarding` needs, for a process that may call it days later.
+
+    An upgrade, or clearing uv's cache, can have removed it by then.
+    """
+    import asyncio  # noqa: F401
 
 
 @contextlib.contextmanager

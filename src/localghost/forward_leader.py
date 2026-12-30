@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import forwarder, forwards, ports, registry, sessions
+from . import feedback, forwarder, forwards, ports, registry, sessions
 from .generator import render_override
 from .runner import create_run_bridge_compose
 from .statusbar import tcp_probe
@@ -383,6 +383,8 @@ def main(
             relay_needed=lambda: not forwarder.hub_reaches_loopback(),
             relay_possible=forwarder.available,
         )
+        forwarder.prepare()
+        feedback.prepare()
         interval = _PROC_POLL if ports._proc_available() else _PROBE_POLL
         while True:
             leader.apply(watcher.step(clock(), observe()))

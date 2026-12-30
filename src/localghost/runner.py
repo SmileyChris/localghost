@@ -18,11 +18,11 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
-from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from . import forwarder, ports, registry, statusbar
+from . import feedback, forwarder, ports, registry, statusbar
 from .compose import TAILNET_LABEL
 from .feedback import COMMAND, info, interrupt_break, warning
 from .generator import (
@@ -41,6 +41,9 @@ from .misplaced import (
     shown_address,
 )
 from .tailscale import application_environment
+
+if TYPE_CHECKING:
+    from ruamel.yaml.comments import CommentedMap
 
 # On a bridge whose application is not to be shared.
 KEPT_OFF_TAILNET = f"{TAILNET_LABEL}=false"
@@ -786,6 +789,8 @@ def _bridge_healthcheck(host_port: int) -> CommentedMap:
     Docker would kill the shell and leave its `nc`, which nothing in the
     container clears away once it has ended.
     """
+    from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
     connect = f"nc -z -w 1 host.docker.internal {host_port}"
     return CommentedMap(
         {
@@ -813,6 +818,8 @@ def create_run_bridge_compose(
     tailnet: bool = True,
 ) -> CommentedMap:
     """Return the fileless, foreground-owned bridge Compose model."""
+    from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
     router = f"{name}-app"
     service = CommentedMap()
     service["image"] = HOST_BRIDGE_IMAGE
@@ -1109,6 +1116,9 @@ def execute(
                 raise click.ClickException(
                     f"could not start application command: {exc}"
                 ) from exc
+            # For the end, or a relay. Not before, as the application comes first.
+            forwarder.prepare()
+            feedback.prepare()
             status = child.wait()
     except (KeyboardInterrupt, _TerminationSignal) as interrupted:
         signum = (

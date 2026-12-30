@@ -83,7 +83,7 @@ def test_cards_stay_short(card: str) -> None:
 def test_every_card_file_is_a_listed_topic() -> None:
     files = {
         item.name.removesuffix(".md")
-        for item in guide.CARDS.iterdir()
+        for item in guide.packaged(guide.CARDS).iterdir()
         if item.name.endswith(".md")
     }
 
@@ -144,9 +144,10 @@ def test_the_package_holds_every_page_for_users() -> None:
     pages = {path.stem for path in REPOSITORY_DOCS.glob("*.md")}
 
     assert pages - {"index", "development"} == set(guide.PAGES)
+    packaged = guide.packaged(guide.DOCS)
     for page in guide.PAGES:
-        packaged = (guide.DOCS / f"{page}.md").read_text(encoding="utf-8")
-        assert packaged == (REPOSITORY_DOCS / f"{page}.md").read_text(encoding="utf-8")
+        text = (packaged / f"{page}.md").read_text(encoding="utf-8")
+        assert text == (REPOSITORY_DOCS / f"{page}.md").read_text(encoding="utf-8")
 
 
 def test_docs_lists_pages_and_sections_briefly() -> None:

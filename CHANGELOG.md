@@ -20,6 +20,8 @@ uses [Semantic Versioning](https://semver.org/).
   a hub that was running already. The rest is that a route is there a tenth of a
   second after its application listens, for one that takes up to two minutes to start.
   That could take a second, and ten once it had been starting for half a minute.
+- Every command starts in half the time, a tenth of a second sooner. That counts
+  twice for `run` in a terminal, which starts a background process, too.
 - `status` and `sessions list` ask Docker about all Compose projects at once, not
   several times about each. With five of them running, both take a third of the time.
 - The hub starts in one or two seconds, where it took five or six, and is away for

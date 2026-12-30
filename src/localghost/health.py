@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import http.client
 import socket
-import ssl
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import datetime
 
@@ -41,6 +38,9 @@ def ask(hostname: str, *, secure: bool) -> str | None:
     trust in its certificate can get in the way: this only asks whether
     something answers, never who.
     """
+    import http.client
+    import ssl
+
     port = hub_https_port() if secure else hub_http_port()
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_TIMEOUT)
     expired = threading.Event()
@@ -141,6 +141,8 @@ def wait_until_routed() -> None:
 
 def _hub_routes() -> str:
     """The routes the hub has right now, in its API's JSON; empty without a hub."""
+    import http.client
+
     connection = http.client.HTTPConnection(
         "127.0.0.1", hub_http_port(), timeout=_TIMEOUT
     )
@@ -159,6 +161,8 @@ def _hub_routes() -> str:
 
 
 def _together(one: Callable[[str], object], hostnames: list[str]) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+
     if not hostnames:
         return {}
     with ThreadPoolExecutor(max_workers=16) as pool:

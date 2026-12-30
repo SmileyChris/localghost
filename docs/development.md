@@ -55,6 +55,11 @@ The pytest suite covers generator logic in isolation and exercises the CLI
 against resolved Compose models. It validates generated Compose, Dockerfile,
 host-bridge, extension, backup, and refusal behavior.
 
+Every command waits for what it imports. So modules that take long to load, such as
+`rich` and `asyncio`, are imported in the functions that use them, and
+`tests/test_startup.py` lists them. A process that goes on for days imports what it may
+need as soon as its application runs, because an upgrade can remove it after that.
+
 Traefik interprets its plugins, and what it makes of them can differ from what
 `go test` compiled. So `tests/test_compose_contract.py` also runs the certificate
 provider and the bootstrap in the real Traefik. `hub up` notices when a bundled

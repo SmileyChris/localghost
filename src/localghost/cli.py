@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import codecs
 import difflib
-import importlib.metadata
-import importlib.resources as resources
 import ipaddress
 import json
 import os
@@ -14,7 +12,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -205,8 +202,6 @@ from .trust import (
     require_mkcert,
 )
 
-LOCALGHOST_VERSION = importlib.metadata.version("localghost")
-GATEWAY_IMAGE = f"localghost-tailscale-gateway:v{LOCALGHOST_VERSION}"
 PROJECT_NAME = "localghost"
 # Everything `save` can persist; `run` cannot start a bare Dockerfile.
 SAVE_TYPES = (*RUN_TYPES, "dockerfile")
@@ -4007,7 +4002,7 @@ def _change_hub(
             if (
                 tailscale_state is not None
                 and not rebuild
-                and _images_are_built(GATEWAY_IMAGE)
+                and _images_are_built(_gateway_image())
             ):
                 command.append("--no-build")
         # A hub of an earlier version gives open pages ten seconds to finish.
@@ -4019,8 +4014,8 @@ def _change_hub(
         info(f"{verb} hub…")
         try:
             environment = os.environ.copy()
-            environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
             if tailscale_state is not None:
+                environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
                 environment["LOCALGHOST_TAILSCALE_SUFFIX"] = tailscale_state.suffix
                 environment["LOCALGHOST_TAILSCALE_NODE"] = tailscale_state.node_label
                 # The tailnet overlay owns Traefik's command, so it also has
@@ -4220,7 +4215,7 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
             ]
         )
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
+        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
         plugins = hub_plugins.compose_file(
             resource_root / "traefik_plugin", "bootstrap"
@@ -4246,9 +4241,20 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
         ) from exc
 
 
+def _image_tag() -> str:
+    """What the image that is built here is tagged with: localghost's version."""
+    from importlib.metadata import version
+
+    return f"v{version('localghost')}"
+
+
+def _gateway_image() -> str:
+    return f"localghost-tailscale-gateway:{_image_tag()}"
+
+
 def _ensure_gateway_image(suffix: str) -> None:
     """Build the gateway image ahead of enrollment when it is missing."""
-    if _images_are_built(GATEWAY_IMAGE):
+    if _images_are_built(_gateway_image()):
         return
     with _proxy_resource_directory() as resource_root:
         command = [
@@ -4266,7 +4272,7 @@ def _ensure_gateway_image(suffix: str) -> None:
             "tailscale-gateway",
         ]
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
+        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
         try:
             result = subprocess.run(
@@ -4305,7 +4311,7 @@ def _bootstrap_tailscale_gateway(
             "--bootstrap",
         ]
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
+        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
         environment["LOCALGHOST_TAILSCALE_NODE"] = node
         try:
@@ -4547,6 +4553,8 @@ def _bootstrap_public_root() -> PublicCertificate:
 
 
 def _write_public_root(path: Path, value: bytes) -> None:
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".root-", dir=path.parent)
     try:
@@ -4570,13 +4578,16 @@ def _proxy_resource_directory() -> Iterator[Path]:
     ``importlib.resources.as_file``, so copy the small bundled build context
     when necessary.
     """
-    resource_root = resources.files("localghost")
-    if isinstance(resource_root, Path):
-        yield resource_root
+    package = Path(__file__).parent
+    if package.is_dir():
+        yield package
         return
+    import importlib.resources
+    import tempfile
+
     with tempfile.TemporaryDirectory(prefix="localghost-") as temporary:
         destination = Path(temporary) / "localghost"
-        _copy_resource_tree(resource_root, destination)
+        _copy_resource_tree(importlib.resources.files("localghost"), destination)
         yield destination
 
 

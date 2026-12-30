@@ -3,25 +3,18 @@
 from __future__ import annotations
 
 import base64
-import http.client
 import ipaddress
 import json
 import os
 import re
 import socket
 import subprocess
-import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
-
-import keyring
-from keyring.errors import KeyringError
 
 from .feedback import COMMAND
 from .paths import state_directory
@@ -35,9 +28,6 @@ MACHINES_CONSOLE_URL = "https://console.tailscale.com/admin/machines"
 DNS_CONSOLE_URL = "https://console.tailscale.com/admin/dns"
 KEYRING_SERVICE = "localghost-tailscale"
 _SUFFIX = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-# A failure to connect is a URLError, which is an OSError. One after that, such
-# as a server hanging up, isn't wrapped, and can be either of these.
-_REQUEST_ERRORS = (OSError, http.client.HTTPException)
 
 
 class TailscaleError(RuntimeError):
@@ -149,6 +139,8 @@ def application_environment(
 
 def save_state(state: TailscaleState) -> None:
     path = state_path()
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".tailscale-", dir=path.parent)
     try:
@@ -176,6 +168,9 @@ class Credential:
 
 def store_credential(client_id: str, client_secret: str) -> bool:
     """Save the OAuth credential in the system keyring; report success."""
+    import keyring
+    from keyring.errors import KeyringError
+
     try:
         keyring.set_password(KEYRING_SERVICE, "client-id", client_id)
         keyring.set_password(KEYRING_SERVICE, "client-secret", client_secret)
@@ -185,6 +180,9 @@ def store_credential(client_id: str, client_secret: str) -> bool:
 
 
 def load_credential() -> Credential | None:
+    import keyring
+    from keyring.errors import KeyringError
+
     try:
         client_id = keyring.get_password(KEYRING_SERVICE, "client-id")
         client_secret = keyring.get_password(KEYRING_SERVICE, "client-secret")
@@ -197,6 +195,9 @@ def load_credential() -> Credential | None:
 
 def delete_credential() -> bool:
     """Remove the stored OAuth credential; report whether any was there."""
+    import keyring
+    from keyring.errors import KeyringError
+
     deleted = False
     for name in ("client-id", "client-secret"):
         with suppress(KeyringError):
@@ -442,7 +443,20 @@ class API:
 _MAX_ROOT_BYTES = 65536
 
 
+def _request_errors() -> tuple[type[Exception], ...]:
+    """What `urlopen`, and reading its answer, raise when there is none.
+
+    A failure to connect is a URLError, which is an OSError. One after that, such
+    as a server hanging up, isn't wrapped, and can be either of these.
+    """
+    import http.client
+
+    return (OSError, http.client.HTTPException)
+
+
 def fetch_public_root(suffix: str, gateway_ips: tuple[str, ...] = ()) -> bytes:
+    import urllib.request
+
     suffix = validate_suffix(suffix)
     # trust.<suffix> is deprecated, but hubs older than localghost.<suffix>
     # serve the root only there.
@@ -465,7 +479,7 @@ def fetch_public_root(suffix: str, gateway_ips: tuple[str, ...] = ()) -> bytes:
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 value = response.read(_MAX_ROOT_BYTES + 1)
-        except _REQUEST_ERRORS as exc:
+        except _request_errors() as exc:
             last_error = exc
             continue
         if len(value) > _MAX_ROOT_BYTES:
@@ -558,13 +572,15 @@ def describe_hub(hub: TailnetHub) -> TailnetHub:
     The connection goes to an address from the network map, so WireGuard
     vouches for the node that answers; nothing here relies on DNS.
     """
+    import urllib.request
+
     for address in hub.addresses:
         host = f"[{address}]" if ":" in address else address
         url = f"http://{host}/.well-known/localghost/hub.json"
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
                 raw = response.read(_MAX_ROOT_BYTES + 1)
-        except _REQUEST_ERRORS:
+        except _request_errors():
             continue
         if len(raw) > _MAX_ROOT_BYTES:
             raise TailscaleError(f"{hub.name} returned an oversized description")
@@ -586,13 +602,16 @@ def describe_hub(hub: TailnetHub) -> TailnetHub:
 def _request(
     url: str, *, method: str, data: bytes | None, headers: dict[str, str]
 ) -> Any:
+    import urllib.error
+    import urllib.request
+
     request = urllib.request.Request(url, method=method, data=data, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         detail = ""
-        with suppress(*_REQUEST_ERRORS):
+        with suppress(*_request_errors()):
             detail = exc.read().decode(errors="replace").strip()
         raise APIError(
             exc.code, f"Tailscale API returned HTTP {exc.code}: {detail or exc.reason}"
@@ -601,7 +620,7 @@ def _request(
         raise TailscaleError(
             f"could not reach the Tailscale API: {exc.reason}"
         ) from exc
-    except _REQUEST_ERRORS as exc:
+    except _request_errors() as exc:
         raise TailscaleError(
             f"lost the connection to the Tailscale API: {exc}"
         ) from exc

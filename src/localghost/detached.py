@@ -47,6 +47,8 @@ def main(argv: list[str]) -> int:
     # long enough to report its status.
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, lambda *_: None)
+    # Not before, as the application comes first.
+    forwarder.prepare()
     settled = noted = False
     reachable = 0
     misplaced_since: float | None = None

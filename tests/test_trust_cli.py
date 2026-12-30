@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -172,7 +173,7 @@ def test_the_gateway_is_the_only_image_that_is_looked_for(
     )
 
     assert result.exit_code == 0, result.output
-    gateway = f"localghost-tailscale-gateway:v{cli_module.LOCALGHOST_VERSION}"
+    gateway = f"localghost-tailscale-gateway:v{version('localghost')}"
     assert [command for command in commands if "image" in command] == [
         ["docker", "image", "inspect", gateway]
     ]
@@ -717,7 +718,8 @@ def test_proxy_resource_directory_materializes_non_filesystem_resources(
         "localghost",
         children=(Resource("proxy_compose.yaml", value=b"services: {}\n"),),
     )
-    monkeypatch.setattr("localghost.cli.resources.files", lambda package: root)
+    monkeypatch.setattr("localghost.cli.__file__", "/some.zip/localghost/cli.py")
+    monkeypatch.setattr("importlib.resources.files", lambda package: root)
 
     with cli_module._proxy_resource_directory() as directory:
         assert (directory / "proxy_compose.yaml").read_text(encoding="utf-8") == (

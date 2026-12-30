@@ -8,10 +8,12 @@ import shutil
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from rich.console import Console
-from rich.style import Style
-from rich.text import Text
+if TYPE_CHECKING:
+    from rich.console import Console
+    from rich.style import Style
+    from rich.text import Text
 
 LIME = "#a3e635"
 MINT = "#2dd4bf"
@@ -74,7 +76,7 @@ def sign_off() -> None:
 
 
 def _wordmark() -> Text:
-    return Text.assemble(("local", "bold"), ("ghost", f"bold {LIME}"))
+    return _text(("local", "bold"), ("ghost", f"bold {LIME}"))
 
 
 def next_actions(*, https_enabled: bool) -> None:
@@ -109,7 +111,7 @@ def action(
     detail_parts = [(detail, "default")] if isinstance(detail, str) else list(detail)
     if _rich_terminal(err):
         console.print(
-            Text.assemble((f"{label}: ", "bold"), (command, LIME), *detail_parts),
+            _text((f"{label}: ", "bold"), (command, LIME), *detail_parts),
             soft_wrap=True,
         )
         return
@@ -131,13 +133,13 @@ def details(
     console = _console(err)
     if _rich_terminal(err):
         if title:
-            console.print(Text(title, style="bold"))
+            console.print(_text(title, style="bold"))
         # One line per row, soft-wrapped by the terminal rather than folded by
         # rich, so fingerprints and paths survive a copy at any width.
         width = max((len(label) for label, _ in entries), default=0)
         for label, value in entries:
             console.print(
-                Text.assemble((label.ljust(width) + " ", label_style), (value, MINT)),
+                _text((label.ljust(width) + " ", label_style), (value, MINT)),
                 soft_wrap=True,
             )
         return
@@ -152,7 +154,7 @@ def styled(parts: Iterable[tuple[str, str]], *, err: bool = False) -> None:
     entries = list(parts)
     console = _console(err)
     if _rich_terminal(err):
-        console.print(Text.assemble(*entries), soft_wrap=True)
+        console.print(_text(*entries), soft_wrap=True)
         return
     console.print("".join(text for text, _ in entries), soft_wrap=True)
 
@@ -162,11 +164,11 @@ def choices(title: str, items: Iterable[tuple[str, str, bool]]) -> None:
     entries = list(items)
     console = _console(False)
     if _rich_terminal(False):
-        console.print(Text(title, style="bold"))
+        console.print(_text(title, style="bold"))
         for name, description, is_likely in entries:
             marker = "suggested" if is_likely else ""
             console.print(
-                Text.assemble(
+                _text(
                     ("• ", MINT),
                     (name, LIME if is_likely else "default"),
                     (f"  {description}", "default"),
@@ -197,9 +199,9 @@ def warning(title: str, messages: Iterable[str]) -> None:
     items = list(messages)
     if _rich_terminal(True):
         console = _console(True)
-        console.print(Text(title, style="bold yellow"))
+        console.print(_text(title, style="bold yellow"))
         for message in items:
-            console.print(Text.assemble(("• ", "yellow"), message))
+            console.print(_text(("• ", "yellow"), message))
         return
     for message in items:
         _console(True).print(f"Warning: {title}: {message}", soft_wrap=True)
@@ -207,6 +209,8 @@ def warning(title: str, messages: Iterable[str]) -> None:
 
 def _value_style(value: str) -> Style:
     """Mint, and a terminal hyperlink (OSC 8) when the value is a web URL."""
+    from rich.style import Style
+
     if value.startswith(("http://", "https://")):
         return Style(color=MINT, link=value)
     return Style(color=MINT)
@@ -216,12 +220,12 @@ def _labeled_block(rows: list[tuple[str, str]], *, heading: str, err: bool) -> N
     """Render label/value rows under a heading, marked by a mint accent bar."""
     if _rich_terminal(err):
         console = _console(err)
-        console.print(Text.assemble(("▌ ", MINT), (heading, "bold")))
+        console.print(_text(("▌ ", MINT), (heading, "bold")))
         # Soft-wrapped lines, as in `details`, so long paths copy whole.
         width = max((len(label) for label, _ in rows), default=0)
         for label, value in rows:
             console.print(
-                Text.assemble(
+                _text(
                     ("▌ ", MINT),
                     (label.ljust(width) + " ", "bold"),
                     (value, _value_style(value)),
@@ -334,13 +338,34 @@ def _message(
     parts = [message] if isinstance(message, str) else message
     console = _console(err)
     if _rich_terminal(err):
-        console.print(Text.assemble((f"{symbol} ", color), *parts), soft_wrap=True)
+        console.print(_text((f"{symbol} ", color), *parts), soft_wrap=True)
     else:
         plain = "".join(part if isinstance(part, str) else part[0] for part in parts)
         console.print(plain, soft_wrap=True)
 
 
+def prepare() -> None:
+    """Import what printing takes, for a process that may only do so days later.
+
+    An upgrade, or clearing uv's cache, can have removed it by then.
+    """
+    import rich.cells
+    import rich.console
+    import rich.text  # noqa: F401
+
+    # Loads the widths of characters, which rich puts off until one isn't ASCII.
+    rich.cells.cell_len("•")
+
+
+def _text(*parts: str | tuple[str, str | Style], style: str = "") -> Text:
+    from rich.text import Text
+
+    return Text.assemble(*parts, style=style)
+
+
 def _console(err: bool) -> Console:
+    from rich.console import Console
+
     # What is printed holds names and paths, which are not ours to style.
     console = Console(stderr=err, highlight=False, markup=False, emoji=False)
     if not console.width:
