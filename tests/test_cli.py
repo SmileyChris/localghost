@@ -2916,8 +2916,11 @@ def test_compose_run_detached_twice_keeps_one_session(monkeypatch, tmp_path) -> 
 
     def _run(command, **kwargs):
         commands.append(command)
-        # `sessions.alive` asks `docker compose ps -q`; any output means live.
-        return CompletedProcess(command, 0, stdout="abc123\n", stderr="")
+        # What `sessions.alive` asks for: the project's containers.
+        up = f"running\ttrue\tFalse\tweb\t{sessions_list()[0].project}\n" if (
+            command[:3] == ["docker", "ps", "--all"] and sessions_list()
+        ) else ""
+        return CompletedProcess(command, 0, stdout=up, stderr="")
 
     monkeypatch.setattr("localghost.cli.subprocess.run", _run)
     monkeypatch.setattr("localghost.sessions.subprocess.run", _run)

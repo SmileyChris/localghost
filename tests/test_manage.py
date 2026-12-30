@@ -389,43 +389,55 @@ def test_reap_names_every_project_once_when_there_are_several(
     assert "Their logs are kept" in err
 
 
-def test_alive_probes_compose_projects_with_docker(tmp_path, monkeypatch) -> None:
-    session = _session(tmp_path, mode="compose", project="demo")
-    recorded = {}
-
-    class _Result:
-        stdout = "container-id\n"
-
-    def _run(command, **kwargs):
-        recorded["command"] = command
-        return _Result()
-
-    monkeypatch.setattr(session_store.subprocess, "run", _run)
-
-    assert session_store.alive(session) is True
-    assert recorded["command"] == [
-        "docker",
-        "compose",
-        "--project-name",
-        "demo",
-        "ps",
-        "-q",
-    ]
-
-
-def test_alive_reports_a_compose_project_with_no_containers(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("rows", "up"),
+    [
+        (["running\t\tFalse\tweb"], True),
+        (["paused\t\tFalse\tweb"], True),
+        (["exited\t\tFalse\tweb", "restarting\t\tFalse\tdb"], True),
+        (["created\t\tFalse\tweb", "exited\t\tFalse\tdb"], False),
+        # What `docker compose run` started isn't the application.
+        (["running\t\tTrue\tweb"], False),
+        ([], False),
+    ],
+)
+def test_a_compose_project_is_alive_while_docker_keeps_a_service_up(
+    tmp_path, monkeypatch, rows, up
 ) -> None:
     session = _session(tmp_path, mode="compose", project="demo")
+    asked = []
 
-    class _Result:
-        stdout = "\n"
+    def run(command, **kwargs):
+        asked.append(command)
+        said = "".join(f"{row}\tdemo\n" for row in rows)
+        return CompletedProcess(command, 0, said, "")
 
+    monkeypatch.setattr(session_store.subprocess, "run", run)
+
+    assert session_store.alive(session) is up
+    (command,) = asked
+    assert command[:5] == [
+        "docker", "ps", "--all",
+        "--filter", "label=com.docker.compose.project=demo",
+    ]  # fmt: skip
+
+
+def test_a_compose_project_without_its_folder_is_not_alive(
+    tmp_path, monkeypatch
+) -> None:
+    session = _session(
+        tmp_path, mode="compose", project="demo", cwd=tmp_path / "removed"
+    )
     monkeypatch.setattr(
-        session_store.subprocess, "run", lambda command, **kwargs: _Result()
+        session_store.subprocess,
+        "run",
+        lambda command, **kwargs: CompletedProcess(
+            command, 0, "running\t\tFalse\tweb\tdemo\n", ""
+        ),
     )
 
     assert session_store.alive(session) is False
+    assert session_store.state(session) == "running"
 
 
 def test_alive_treats_an_unknown_pid_as_stopped(tmp_path) -> None:

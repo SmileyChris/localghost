@@ -56,22 +56,32 @@ def _record(tmp_path: Path, name: str, **overrides) -> store.Session:
     return store.create(**values)
 
 
-@pytest.fixture
-def docker(monkeypatch) -> dict[str, list[str]]:
+class _Docker(dict[str, list[str]]):
     """Each Compose project's containers, as rows of `docker ps`."""
-    projects: dict[str, list[str]] = {}
 
-    def run(command, **options):
-        if command[:3] == ["docker", "ps", "--all"]:
-            project = command[4].rpartition("=")[2]
-            return CompletedProcess(command, 0, "\n".join(projects[project]), "")
-        if command[:2] == ["docker", "compose"] and "ps" in command:
-            rows = projects[command[3]]
-            up = [row for row in rows if row.startswith("running")]
-            return CompletedProcess(command, 0, "\n".join(up), "")
-        return CompletedProcess(command, 0, "", "")
+    def __init__(self) -> None:
+        self.asked: list[list[str]] = []
 
-    monkeypatch.setattr(store.subprocess, "run", run)
+    def run(self, command, **options):
+        if command[:3] != ["docker", "ps", "--all"]:
+            return CompletedProcess(command, 0, "", "")
+        self.asked.append(command)
+        label = "label=com.docker.compose.project"
+        about = command[command.index("--filter") + 1].removeprefix(label)
+        assert about == "" or about[1:] in self
+        rows = [
+            f"{row}\t{project}\n"
+            for project, containers in self.items()
+            for row in containers
+            if about in ("", f"={project}")
+        ]
+        return CompletedProcess(command, 0, "".join(rows), "")
+
+
+@pytest.fixture
+def docker(monkeypatch) -> _Docker:
+    projects = _Docker()
+    monkeypatch.setattr(store.subprocess, "run", projects.run)
     return projects
 
 
@@ -241,8 +251,11 @@ def test_a_compose_project_runs_only_if_what_it_routes_does(
     docker, rows, expected
 ) -> None:
     docker["shop"] = rows
+    docker["blog"] = ["running\ttrue\tFalse\tweb"]
 
     assert store.compose_state("shop") == expected
+    with store.docker_asked_once():
+        assert store.compose_state("shop") == expected
 
 
 def test_a_restart_policy_decides_whether_a_project_needs_restoring(
@@ -482,6 +495,62 @@ def test_a_partly_running_project_is_shown_as_one(
     assert project["health"] == "partly running"
 
 
+def test_a_list_asks_docker_once_about_every_project(tmp_path, docker) -> None:
+    for name in ("blog", "shop", "wiki"):
+        _record(tmp_path, name, mode="compose", project=name, pid=None)
+    docker["blog"] = ["running\ttrue\tFalse\tweb"]
+    docker["shop"] = ["exited\ttrue\tFalse\tweb", "running\t\tFalse\tdb"]
+    docker["wiki"] = ["exited\ttrue\tFalse\tweb"]
+
+    result = CliRunner().invoke(cli, ["sessions", "list", "--json"])
+
+    listed = {project["name"]: project for project in json.loads(result.stdout)}
+    assert [listed[name]["state"] for name in ("blog", "shop", "wiki")] == [
+        "running", "running", "stopped",
+    ]  # fmt: skip
+    assert listed["shop"]["health"] == "partly running" != listed["blog"]["health"]
+    # To clear away what has ended, and then for the list itself.
+    assert len(docker.asked) == 2
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]])
+def test_status_asks_for_the_hubs_routes_once(
+    tmp_path, docker, monkeypatch, flags
+) -> None:
+    asked = []
+    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: True)
+    monkeypatch.setattr(
+        cli_module,
+        "active_routes",
+        lambda: asked.append(1) or [Route("web.shop.localhost", "shop / web")],
+    )
+    monkeypatch.setattr(
+        health, "ask", lambda hostname, *, secure: f"{hostname} responding"
+    )
+    _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
+    docker["shop"] = ["running\ttrue\tFalse\tweb"]
+
+    result = CliRunner().invoke(cli, ["status", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert asked == [1]
+    # Which tells it both what to list and where to ask how the project is doing.
+    assert "shop / web" in result.stdout
+    if flags:
+        (project,) = json.loads(result.stdout)["remembered"]
+        assert project["health"] == "web.shop.localhost responding"
+
+
+def test_docker_is_asked_again_each_time_outside_a_list(tmp_path, docker) -> None:
+    """What waits for a project to stop must see it happen."""
+    session = _record(tmp_path, "shop", mode="compose", project="shop", pid=None)
+    docker["shop"] = ["running\ttrue\tFalse\tweb"]
+    assert store.alive(session)
+    docker["shop"] = []
+
+    assert not store.alive(session)
+
+
 # --- several at once
 
 
@@ -602,10 +671,8 @@ def partial(tmp_path, monkeypatch) -> dict:
         if command[:4] == ["docker", "ps", "--all", "--quiet"]:
             return CompletedProcess(command, 0, "", "")
         if command[:3] == ["docker", "ps", "--all"]:
-            return CompletedProcess(command, 0, "\n".join(found["rows"]), "")
-        if command[:2] == ["docker", "compose"] and "ps" in command:
-            up = any(row.startswith("running") for row in found["rows"])
-            return CompletedProcess(command, 0, "id" if up else "", "")
+            rows = "".join(f"{row}\tshop\n" for row in found["rows"])
+            return CompletedProcess(command, 0, rows, "")
         if "up" in command:
             found["ups"].append(command)
         return CompletedProcess(command, 0, "", "")

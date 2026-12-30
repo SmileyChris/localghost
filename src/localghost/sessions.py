@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import BinaryIO
@@ -247,20 +248,88 @@ def set_route(
     )
 
 
+@dataclass(frozen=True)
+class _Container:
+    """One of a Compose project's services, as Docker has it."""
+
+    state: str
+    routed: bool
+    service: str
+    project: str
+
+
+# What Docker said about every project, or nothing yet, within `docker_asked_once`.
+_said: ContextVar[list[list[_Container] | None] | None] = ContextVar(
+    "_said", default=None
+)
+
+
+@contextmanager
+def docker_asked_once() -> Iterator[None]:
+    """Answer for every Compose project from one question to Docker.
+
+    For a command that goes through all of them, when each one takes as long as all.
+    Docker is asked at the first need, so that a project on record by then is in it.
+    """
+    outer = _said.set([])
+    try:
+        yield
+    finally:
+        _said.reset(outer)
+
+
+def _containers(project: str) -> list[_Container] | None:
+    """A Compose project's containers, up or not; None if Docker can't say.
+
+    Without those of `docker compose run`, which aren't the application.
+    """
+    said = _said.get()
+    if said is None:
+        return _ask_for_containers(f"={project}")
+    if not said:
+        said.append(_ask_for_containers())
+    found = said[0]
+    if found is None:
+        return None
+    return [item for item in found if item.project == project]
+
+
+def _ask_for_containers(project: str = "") -> list[_Container] | None:
+    try:
+        result = subprocess.run(
+            [
+                "docker", "ps", "--all",
+                "--filter", f"label=com.docker.compose.project{project}",
+                "--format",
+                '{{.State}}\t{{.Label "traefik.enable"}}'
+                '\t{{.Label "com.docker.compose.oneoff"}}'
+                '\t{{.Label "com.docker.compose.service"}}'
+                '\t{{.Label "com.docker.compose.project"}}',
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )  # fmt: skip
+    except OSError:
+        return None
+    if result.returncode:
+        return None
+    rows = [line.split("\t") for line in result.stdout.splitlines()]
+    return [
+        _Container(row[0], row[1] == "true", row[3], row[4])
+        for row in rows
+        if len(row) == 5 and row[2] != "True"
+    ]
+
+
 def alive(session: Session) -> bool:
     if session.mode == "compose" and session.project:
-        try:
-            result = subprocess.run(
-                ["docker", "compose", "--project-name", session.project, "ps", "-q"],
-                cwd=session.cwd,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-        except OSError:
-            # No Docker, or no folder to ask from; `state` tells those apart.
-            return False
-        return bool(result.stdout.strip())
+        # Without a folder that can be entered there is nothing to run it from, and it
+        # counts as stopped whatever is left of it; `state` tells those apart.
+        return os.path.isdir(f"{session.cwd or '.'}/.") and any(
+            item.state in ("running", "paused", "restarting")
+            for item in _containers(session.project) or []
+        )
     if not session.pid:
         return False
     try:
@@ -316,32 +385,13 @@ def compose_state(project: str, routed: Iterable[str] = ()) -> str | None:
     policy on only some services leaves a project that way after a reboot.
     `routed` names services that ought to be among them, container or not.
     """
-    try:
-        result = subprocess.run(
-            [
-                "docker", "ps", "--all",
-                "--filter", f"label=com.docker.compose.project={project}",
-                "--format",
-                '{{.State}}\t{{.Label "traefik.enable"}}'
-                '\t{{.Label "com.docker.compose.oneoff"}}'
-                '\t{{.Label "com.docker.compose.service"}}',
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )  # fmt: skip
-    except OSError:
+    found = _containers(project)
+    if found is None:
         return None
-    if result.returncode:
-        return None
-    rows = [line.split("\t") for line in result.stdout.splitlines()]
-    rows = [row for row in rows if len(row) == 4 and row[2] != "True"]
-    up = {service for state, _, _, service in rows if state == "running"}
+    up = {item.service for item in found if item.state == "running"}
     if not up:
         return "stopped"
-    down = any(
-        state != "running" and enabled == "true" for state, enabled, _, _ in rows
-    )
+    down = any(item.state != "running" and item.routed for item in found)
     return PARTLY if down or not up.issuperset(routed) else "running"
 
 
@@ -706,7 +756,8 @@ def reap(starting: str | None = None) -> int:
     Best-effort: a command that only looks must not fail for want of this.
     """
     try:
-        return _reap(starting)
+        with docker_asked_once():
+            return _reap(starting)
     except OSError as exc:
         warning("Could not update session records", [str(exc)])
         return 0

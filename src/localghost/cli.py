@@ -17,10 +17,11 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import NoReturn
 
@@ -340,8 +341,10 @@ def _proxy_status(as_json: bool = False) -> None:
         # restart, when Docker may not be up yet.
         unknown, running = exc, False
     hub_state = "unknown" if unknown else "running" if running else "stopped"
-    remembered = _projects()
-    _add_health(remembered, hub_running=running)
+    listing = cache(active_routes)
+    with session_records.docker_asked_once():
+        remembered = _projects()
+        _add_health(remembered, hub_running=running, listing=listing)
     if as_json:
         payload: dict[str, object] = {
             "hub": hub_state,
@@ -354,7 +357,7 @@ def _proxy_status(as_json: bool = False) -> None:
             try:
                 payload["routes"] = [
                     {"hostname": route.hostname, "location": route.location}
-                    for route in active_routes()
+                    for route in listing()
                 ]
             except click.ClickException as exc:
                 payload["routes_error"] = exc.message
@@ -376,7 +379,7 @@ def _proxy_status(as_json: bool = False) -> None:
             doing = {
                 str(project["hostname"]): _doing(project) for project in live
             }
-            active = active_routes()
+            active = listing()
             listed = [
                 (
                     route.hostname,
@@ -1097,7 +1100,7 @@ def _projects() -> list[dict[str, object]]:
         project["restorable"] = project["name"] in lost
         named = [item for item in records if item.name == project["name"]]
         running = next((item for item in named if session_alive(item)), None)
-        latest = running or find_session(str(project["name"]), by_id=False)
+        latest = running or max(named, key=session_records.recorded_at, default=None)
         project["state"] = "running" if running else "stopped"
         project["directory_exists"] = (
             project["directory"] is not None
@@ -1113,10 +1116,16 @@ def _projects() -> list[dict[str, object]]:
     return projects
 
 
-def _add_health(projects: list[dict[str, object]], *, hub_running: bool) -> None:
+def _add_health(
+    projects: list[dict[str, object]],
+    *,
+    hub_running: bool,
+    listing: Callable[[], list[Route]],
+) -> None:
     """Note how each running project is doing, and since when it has been up.
 
-    `health` is None for a stopped one, or when there is no hub to ask.
+    `health` is None for a stopped one, or when there is no hub to ask. `listing`
+    gives the hub's routes, which only a Compose project needs.
     """
     ask: dict[str, float] = {}
     asked: dict[str, str] = {}
@@ -1143,7 +1152,7 @@ def _add_health(projects: list[dict[str, object]], *, hub_running: bool) -> None
                 continue
             if listed is None:
                 try:
-                    listed = active_routes()
+                    listed = listing()
                 except click.ClickException:
                     listed = []
             hostname = health.project_hostname(name, listed)
@@ -1224,12 +1233,13 @@ def _terminal_of(session: Session) -> str:
 
 
 def _sessions_list(as_json: bool, state: str | None = None) -> None:
-    projects = [
-        project
-        for project in _projects()
-        if state is None or project["state"] == state
-    ]
-    _add_health(projects, hub_running=True)
+    with session_records.docker_asked_once():
+        projects = [
+            project
+            for project in _projects()
+            if state is None or project["state"] == state
+        ]
+        _add_health(projects, hub_running=True, listing=active_routes)
     if as_json:
         click.echo(json.dumps(projects, indent=2))
         return
