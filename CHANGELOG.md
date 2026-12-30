@@ -16,9 +16,10 @@ uses [Semantic Versioning](https://semver.org/).
   one on the host already got a 502.
 - Stopping an application takes under a second. When its page had just been loaded,
   removing its route took five seconds more.
-- The route of an application is there a tenth of a second after the application
-  listens, for one that takes up to two minutes to start. It could take a second, and
-  ten once the application had been starting for half a minute.
+- `run` and `restart` are about a second quicker. Of that, half was spent waiting for
+  a hub that was running already. The rest is that a route is there a tenth of a
+  second after its application listens, for one that takes up to two minutes to start.
+  That could take a second, and ten once it had been starting for half a minute.
 - The hub starts in one or two seconds, where it took five or six, and is away for
   about as long when an upgrade replaces it.
 - Stopping or replacing the hub no longer takes ten seconds more while a page is open

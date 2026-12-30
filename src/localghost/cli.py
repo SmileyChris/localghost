@@ -3971,6 +3971,7 @@ def _change_hub(
                     str(resource_root / "proxy_compose_tailscale_https.yaml"),
                 ]
             command[-1:-1] = insertion
+        compose = command[:-1]
         if action == "down":
             # `bootstrap` sits behind a profile, so a plain `down` leaves its
             # exited container behind and Docker still reports the project as
@@ -4024,6 +4025,12 @@ def _change_hub(
                 warning("Could not prepare ghost page registry", [str(exc)])
             else:
                 environment["LOCALGHOST_REGISTRY_DIR"] = str(registry.registry_dir())
+            if (
+                action == "up"
+                and not (force_recreate or rebuild)
+                and _hub_is_in_place(compose, environment)
+            ):
+                return
             result = subprocess.run(
                 command, check=False, capture_output=True, text=True, env=environment
             )
@@ -4078,6 +4085,46 @@ def _change_hub(
         raise click.exceptions.Exit(result.returncode)
     if action == "up":
         health.wait_until_routed()
+
+
+def _hub_is_in_place(compose: list[str], environment: dict[str, str]) -> bool:
+    """Whether the hub runs just as `up` would have it, which leaves nothing to do.
+
+    `up --wait` takes half a second to find that out, and every run waits for it.
+    """
+    running = subprocess.run(
+        [
+            "docker", "ps",
+            "--filter", f"label=com.docker.compose.project={PROJECT_NAME}",
+            "--format",
+            '{{.Label "com.docker.compose.service"}}'
+            ' {{.Label "com.docker.compose.config-hash"}}'
+            "\t{{.Status}}\t{{.Networks}}\t{{.Image}}",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )  # fmt: skip
+    found = [line.split("\t") for line in (running.stdout or "").splitlines()]
+    if not found or not all(
+        "(healthy)" in status
+        and PROJECT_NAME in networks.split(",")
+        # Docker shows the ID of an image whose tag has gone to another one.
+        and ":" in image
+        for _, status, networks, image in found
+    ):
+        return False
+    # What Compose itself goes by to tell a container that is out of date.
+    wanted = subprocess.run(
+        [*compose, "config", "--hash", "*"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+    return wanted.returncode == 0 and sorted(wanted.stdout.splitlines()) == sorted(
+        container for container, *_ in found
+    )
 
 
 # While Compose replaces a container, the new one has the old one's ID in front
