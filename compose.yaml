@@ -12,6 +12,8 @@ services:
       - --api.dashboard=true
       - --api.insecure=false
       - --entrypoints.web.address=:80
+      # A page that reloads by itself keeps a request open. Don't wait for it to end.
+      - --entrypoints.web.transport.lifecycle.gracetimeout=1s
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
       - --ping=true

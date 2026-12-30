@@ -3994,6 +3994,8 @@ def _change_hub(
                 required.append(GATEWAY_IMAGE)
             if not rebuild and _images_are_built(*required):
                 command.append("--no-build")
+        # A hub of an earlier version gives open pages ten seconds to finish.
+        command.extend(["--timeout", "2"])
 
         verb = "Reconciling" if already_running else "Starting"
         if action == "down":

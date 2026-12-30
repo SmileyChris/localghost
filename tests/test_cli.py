@@ -82,6 +82,8 @@ def test_default_command_starts_the_bundled_proxy(monkeypatch) -> None:
         "60",
         "--remove-orphans",
         "--no-build",
+        "--timeout",
+        "2",
     ]
     assert kwargs["check"] is False
     assert kwargs["capture_output"] is True
@@ -473,6 +475,24 @@ def test_down_removes_containers_the_current_files_no_longer_describe(
     assert result.exit_code == 0, result.output
     down = next(item for item in commands if "down" in item)
     assert "--remove-orphans" in down
+
+
+@pytest.mark.parametrize("action", ["up", "down"])
+def test_a_hub_of_an_earlier_version_is_not_waited_for(monkeypatch, action) -> None:
+    # Its Traefik gives open pages ten seconds, so an upgrade would take that long.
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("localghost.cli.subprocess.run", run)
+
+    result = CliRunner().invoke(cli, ["hub", action])
+
+    assert result.exit_code == 0, result.output
+    options = next(item[item.index(action) :] for item in commands if action in item)
+    assert options[options.index("--timeout") + 1] == "2"
 
 
 def test_trust_configures_a_stopped_proxy_without_starting_it(

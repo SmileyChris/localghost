@@ -14,6 +14,8 @@ services:
       - --api.insecure=false
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      - --entrypoints.web.transport.lifecycle.gracetimeout=1s
+      - --entrypoints.websecure.transport.lifecycle.gracetimeout=1s
       # The gateway speaks for tailnet clients: it replaces their forwarded
       # headers on plain HTTP and names the peer in a PROXY header on the TLS
       # passthrough. It sits on a Docker network, and everything else that

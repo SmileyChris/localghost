@@ -21,6 +21,9 @@ uses [Semantic Versioning](https://semver.org/).
   ten once the application had been starting for half a minute.
 - The hub starts in one or two seconds, where it took five or six, and is away for
   about as long when an upgrade replaces it.
+- Stopping or replacing the hub no longer takes ten seconds more while a page is open
+  that reloads by itself, or while anything else is still being answered. It waits a
+  second for that, or two for a hub of an earlier version.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

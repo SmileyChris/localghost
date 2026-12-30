@@ -54,6 +54,7 @@ def test_proxy_compose_matches_the_public_contract() -> None:
         "--api.dashboard=true",
         "--api.insecure=false",
         "--entrypoints.web.address=:80",
+        "--entrypoints.web.transport.lifecycle.gracetimeout=1s",
         "--global.checknewversion=false",
         "--global.sendanonymoususage=false",
         "--ping=true",
@@ -483,6 +484,17 @@ def test_every_hub_variant_is_quick_to_start(tmp_path) -> None:
         assert (health["start_interval"], health["start_period"]) == ("250ms", "30s"), (
             name
         )
+
+
+def test_every_hub_variant_is_quick_to_stop(tmp_path) -> None:
+    # A page that reloads by itself keeps a request open for as long as it is, and
+    # Traefik would give it ten seconds to finish.
+    for name, traefik in hub_variants(tmp_path):
+        for entrypoint in {"web"} if name == "http" else {"web", "websecure"}:
+            assert (
+                f"--entrypoints.{entrypoint}.transport.lifecycle.gracetimeout=1s"
+                in traefik["command"]
+            ), name
 
 
 def test_every_hub_variant_names_this_machine_as_loopback(tmp_path) -> None:

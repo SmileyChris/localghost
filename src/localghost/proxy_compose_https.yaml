@@ -27,6 +27,8 @@ services:
       - --api.insecure=false
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      - --entrypoints.web.transport.lifecycle.gracetimeout=1s
+      - --entrypoints.websecure.transport.lifecycle.gracetimeout=1s
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
       - --ping=true
