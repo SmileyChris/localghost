@@ -2,16 +2,12 @@
 services:
   bootstrap:
     # This is an explicit one-shot job invoked by `docker compose run`; it is
-    # not part of the long-running proxy's `up --wait` service set. It runs the
-    # binary compiled into the hub image, so trusting a hub neither pulls a Go
-    # toolchain nor recompiles the authority on every invocation.
+    # not part of the long-running proxy's `up --wait` service set. It has a
+    # plugin of Traefik create the authority, so trusting a hub neither pulls a
+    # Go toolchain nor builds anything.
     profiles: [bootstrap]
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: localghost-traefik:${LOCALGHOST_IMAGE_TAG}
-    pull_policy: build
-    entrypoint: [/usr/local/bin/localghost-bootstrap]
+    image: traefik:v3.7.7
+    entrypoint: [/bin/sh, /plugins-local/bootstrap.sh]
     command:
       - --root-path=/var/lib/localghost-root
       - --signer-path=/var/lib/localghost-ca

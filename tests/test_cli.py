@@ -57,10 +57,8 @@ def test_default_command_starts_the_bundled_proxy(monkeypatch) -> None:
     result = runner.invoke(cli, ["hub", "up"])
 
     assert result.exit_code == 0, result.output
-    assert commands[0] == (
-        ["docker", "image", "inspect", f"localghost-traefik:v{LOCALGHOST_VERSION}"],
-        {"check": False, "capture_output": True},
-    )
+    # Nothing is built for a hub that isn't on the tailnet.
+    assert not any("image" in command for command, _ in commands)
     command, kwargs = next(
         entry for entry in commands if entry[0][:2] == ["docker", "compose"]
     )
@@ -72,23 +70,23 @@ def test_default_command_starts_the_bundled_proxy(monkeypatch) -> None:
         "--file",
     ]
     bundled = Path(command[5]).read_text(encoding="utf-8")
-    assert "context: ." in bundled
-    assert "image: localghost-traefik:${LOCALGHOST_IMAGE_TAG}" in bundled
+    assert "image: traefik:v" in bundled
+    assert "build" not in bundled
     assert command[6:] == [
+        "--file",
+        "-",
         "up",
         "--detach",
         "--wait",
         "--wait-timeout",
         "60",
         "--remove-orphans",
-        "--no-build",
         "--timeout",
         "2",
     ]
     assert kwargs["check"] is False
     assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["env"]["LOCALGHOST_IMAGE_TAG"] == f"v{LOCALGHOST_VERSION}"
+    assert kwargs["encoding"] == "utf-8"
     assert "Hub is ready at http://traefik.localhost" in result.output
     assert "Stop the hub: localghost hub down" in result.output
     assert "Save a setup: localghost save" in result.output
@@ -134,13 +132,48 @@ def test_default_command_warns_when_route_listing_is_unavailable(monkeypatch) ->
     assert "inspect failed" in result.output
 
 
+def test_only_the_first_launch_welcomes(monkeypatch) -> None:
+    welcomes = []
+    monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
+    monkeypatch.setattr("localghost.cli.active_routes", lambda: [])
+    monkeypatch.setattr(
+        "localghost.cli.title", lambda *, welcome: welcomes.append(welcome)
+    )
+    monkeypatch.setattr(
+        "localghost.cli.subprocess.run",
+        lambda command, **kwargs: CompletedProcess(command, 0),
+    )
+
+    for _ in range(2):
+        result = CliRunner().invoke(cli, ["hub", "up"])
+        assert result.exit_code == 0, result.output
+
+    assert welcomes == [True, False]
+
+
+def test_an_upgrade_is_no_first_launch(monkeypatch) -> None:
+    # All that an earlier version leaves for certain, once it has started the hub.
+    registry.registry_dir().mkdir(parents=True)
+    welcomes = []
+    monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
+    monkeypatch.setattr("localghost.cli.active_routes", lambda: [])
+    monkeypatch.setattr(
+        "localghost.cli.title", lambda *, welcome: welcomes.append(welcome)
+    )
+    monkeypatch.setattr("localghost.cli._run_proxy", lambda *args, **kwargs: None)
+
+    result = CliRunner().invoke(cli, ["hub", "up"])
+
+    assert result.exit_code == 0, result.output
+    assert welcomes == [False]
+
+
 def test_first_launch_introduces_localghost_before_the_https_prompt(
     monkeypatch,
 ) -> None:
     events = []
     monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
     monkeypatch.setattr("localghost.cli.active_routes", lambda: [])
-    monkeypatch.setattr("localghost.cli._managed_image_is_available", lambda: False)
     monkeypatch.setattr("localghost.cli._https_configured", lambda: False)
     monkeypatch.setattr("localghost.cli._is_interactive", lambda no_input: True)
     monkeypatch.setattr("localghost.cli.shutil.which", lambda name: "mkcert")
@@ -165,7 +198,6 @@ def test_first_launch_introduces_localghost_before_the_https_prompt(
 def test_first_launch_skips_https_prompt_without_mkcert(monkeypatch) -> None:
     monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
     monkeypatch.setattr("localghost.cli.active_routes", lambda: [])
-    monkeypatch.setattr("localghost.cli._managed_image_is_available", lambda: False)
     monkeypatch.setattr("localghost.cli._https_configured", lambda: False)
     monkeypatch.setattr("localghost.cli._is_interactive", lambda no_input: True)
     monkeypatch.setattr("localghost.cli.shutil.which", lambda name: None)
@@ -370,10 +402,9 @@ def test_hub_logs_streams_the_traefik_container(monkeypatch) -> None:
     result = CliRunner().invoke(cli, ["hub", "logs", "-f", "--tail", "50"])
 
     assert result.exit_code == 0, result.output
-    command, kwargs = calls[0]
+    command, _ = calls[0]
     assert command[:4] == ["docker", "compose", "--project-name", "localghost"]
     assert command[-4:] == ["--follow", "--tail", "50", "traefik"]
-    assert kwargs["env"]["LOCALGHOST_IMAGE_TAG"] == f"v{LOCALGHOST_VERSION}"
 
 
 def test_top_level_down_is_gone() -> None:

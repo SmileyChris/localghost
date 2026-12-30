@@ -2,11 +2,7 @@ name: localghost
 
 services:
   traefik:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: localghost-traefik:${LOCALGHOST_IMAGE_TAG}
-    pull_policy: build
+    image: traefik:v3.7.7
     restart: unless-stopped
     command:
       - --api.dashboard=true

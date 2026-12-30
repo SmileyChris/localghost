@@ -12,13 +12,18 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from localghost.cli import LOCALGHOST_VERSION
+from localghost import hub_plugins
 
 ROOT = Path(__file__).resolve().parents[1]
+TRAEFIK_IMAGE = "traefik:v3.7.7"
+PLUGINS = ROOT / "src" / "localghost" / "traefik_plugin"
 
 
 def compose_model(
-    *paths: Path, profiles: tuple[str, ...] = (), **environment: str
+    *paths: Path | str,
+    profiles: tuple[str, ...] = (),
+    stdin: str | None = None,
+    **environment: str,
 ) -> dict:
     command = ["docker", "compose"]
     for path in paths:
@@ -30,18 +35,15 @@ def compose_model(
         command,
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env={**os.environ, **environment},
+        input=stdin,
     )
     return json.loads(result.stdout)
 
 
 def test_proxy_compose_matches_the_public_contract() -> None:
-    model = compose_model(
-        ROOT / "compose.yaml",
-        LOCALGHOST_HTTP_PORT="18081",
-        LOCALGHOST_IMAGE_TAG=f"v{LOCALGHOST_VERSION}",
-    )
+    model = compose_model(ROOT / "compose.yaml", LOCALGHOST_HTTP_PORT="18081")
 
     assert model["name"] == "localghost"
     assert set(model["services"]) == {"traefik"}
@@ -49,12 +51,8 @@ def test_proxy_compose_matches_the_public_contract() -> None:
     assert model["networks"]["localghost"]["name"] == "localghost"
 
     traefik = model["services"]["traefik"]
-    assert traefik["image"] == f"localghost-traefik:v{LOCALGHOST_VERSION}"
-    assert traefik["pull_policy"] == "build"
-    assert traefik["build"] == {
-        "context": str(ROOT / "src" / "localghost"),
-        "dockerfile": "Dockerfile",
-    }
+    assert traefik["image"] == TRAEFIK_IMAGE
+    assert "build" not in traefik
     assert traefik["restart"] == "unless-stopped"
     assert set(traefik["networks"]) == {"localghost"}
 
@@ -101,6 +99,7 @@ def test_proxy_compose_matches_the_public_contract() -> None:
     assert socket_mount["source"] == "/var/run/docker.sock"
     assert socket_mount["type"] == "bind"
     assert socket_mount["read_only"] is True
+    assert plugin_mount(traefik) == PLUGINS
 
     labels = traefik["labels"]
     assert labels["traefik.enable"] == "true"
@@ -140,11 +139,23 @@ def test_proxy_compose_matches_the_public_contract() -> None:
     )
 
 
+def plugin_mount(service: dict) -> Path:
+    """Where a service has Traefik's plugins from, which it can't change."""
+    (mount,) = (
+        volume for volume in service["volumes"] if volume["target"] == "/plugins-local"
+    )
+    assert mount["type"] == "bind"
+    assert mount["read_only"] is True
+    # A folder that is gone fails the start. By default Docker makes an empty one,
+    # which belongs to root.
+    assert mount["bind"] == {"create_host_path": False}
+    return Path(mount["source"])
+
+
 def test_packaged_proxy_mounts_registry_and_serves_fallback(tmp_path) -> None:
     model = compose_model(
         ROOT / "src" / "localghost" / "proxy_compose.yaml",
         LOCALGHOST_HTTP_PORT="18081",
-        LOCALGHOST_IMAGE_TAG=f"v{LOCALGHOST_VERSION}",
         LOCALGHOST_REGISTRY_DIR=str(tmp_path),
     )
     traefik = model["services"]["traefik"]
@@ -167,7 +178,6 @@ def test_https_proxy_adds_secure_fallback_router(tmp_path) -> None:
         ROOT / "src" / "localghost" / "proxy_compose.yaml",
         ROOT / "src" / "localghost" / "proxy_compose_https.yaml",
         LOCALGHOST_HTTP_PORT="18081",
-        LOCALGHOST_IMAGE_TAG=f"v{LOCALGHOST_VERSION}",
         LOCALGHOST_REGISTRY_DIR=str(tmp_path),
     )
     labels = model["services"]["traefik"]["labels"]
@@ -212,7 +222,6 @@ def test_https_proxy_adds_loopback_dashboard_with_secure_redirect() -> None:
 
     traefik = model["services"]["traefik"]
     assert "bootstrap" not in model["services"]
-    assert traefik["pull_policy"] == "build"
     https_port = next(port for port in traefik["ports"] if port["target"] == 443)
     assert https_port["host_ip"] == "127.0.0.1"
     assert https_port["published"] == "18443"
@@ -235,26 +244,45 @@ def test_https_proxy_adds_loopback_dashboard_with_secure_redirect() -> None:
     assert profiled_model["services"]["bootstrap"]["profiles"] == ["bootstrap"]
 
 
-def test_bootstrap_runs_a_prebuilt_binary_from_the_hub_image() -> None:
+def test_compose_hands_on_the_plugins_as_they_are() -> None:
+    model = compose_model(
+        ROOT / "src" / "localghost" / "proxy_compose.yaml",
+        "-",
+        stdin=hub_plugins.compose_file(PLUGINS, "traefik"),
+    )
+
+    traefik = model["services"]["traefik"]
+    # `config` doubles each `$` of a value in what it prints.
+    assert {
+        config["target"]: model["configs"][config["source"]]["content"].replace(
+            "$$", "$"
+        )
+        for config in traefik["configs"]
+    } == {
+        f"/plugins-local/{path.relative_to(PLUGINS).as_posix()}": path.read_text()
+        for name in ("*.go", ".traefik.yml", "bootstrap.sh")
+        for path in PLUGINS.rglob(name)
+        if not path.name.endswith("_test.go")
+    }
+    # It adds to what the packaged file says of the hub, and replaces none of it.
+    assert traefik["labels"]["io.localghost.plugins"]
+    assert traefik["labels"]["traefik.enable"] == "true"
+    assert traefik["image"] == TRAEFIK_IMAGE
+
+
+def test_bootstrap_runs_in_the_hubs_own_image() -> None:
     model = compose_model(
         ROOT / "src" / "localghost" / "proxy_compose.yaml",
         ROOT / "src" / "localghost" / "proxy_compose_https.yaml",
         profiles=("bootstrap",),
-        LOCALGHOST_HTTP_PORT="18081",
-        LOCALGHOST_HTTPS_PORT="18443",
-        LOCALGHOST_IMAGE_TAG=f"v{LOCALGHOST_VERSION}",
     )
 
     bootstrap = model["services"]["bootstrap"]
-    # The authority is created by a binary compiled into the hub image, so no
-    # Go toolchain is pulled or run to trust a hub.
-    assert bootstrap["image"] == f"localghost-traefik:v{LOCALGHOST_VERSION}"
-    assert bootstrap["pull_policy"] == "build"
-    assert bootstrap["build"] == {
-        "context": str(ROOT / "src" / "localghost"),
-        "dockerfile": "Dockerfile",
-    }
-    assert bootstrap["entrypoint"] == ["/usr/local/bin/localghost-bootstrap"]
+    # The authority is created by a plugin of Traefik, so no Go toolchain is
+    # pulled or run to trust a hub.
+    assert bootstrap["image"] == TRAEFIK_IMAGE
+    assert "build" not in bootstrap
+    assert bootstrap["entrypoint"] == ["/bin/sh", "/plugins-local/bootstrap.sh"]
     assert bootstrap["network_mode"] == "none"
     assert {mount["target"] for mount in bootstrap["volumes"]} == {
         "/var/lib/localghost-root",
@@ -290,42 +318,59 @@ def test_bootstrap_prints_only_the_public_root(monkeypatch, tmp_path) -> None:
             ],
             check=False,
             capture_output=True,
-            env={**os.environ, "LOCALGHOST_IMAGE_TAG": f"v{LOCALGHOST_VERSION}"},
         )
 
     assert PublicCertificate.parse(certificate.pem).pem == certificate.pem
     assert (tmp_path / "rootCA.pem").read_bytes() == certificate.pem
 
 
-def test_hub_image_ships_a_working_bootstrap_binary(tmp_path) -> None:
-    context = ROOT / "src" / "localghost"
-    tag = "localghost-traefik:contract-test"
-    subprocess.run(
-        ["docker", "build", "--tag", tag, "--file", str(context / "Dockerfile"), "."],
-        check=True,
-        capture_output=True,
-        cwd=context,
-    )
-    result = subprocess.run(
+def bootstrap(*attempts: str) -> subprocess.CompletedProcess[str]:
+    """Run the bootstrap once for each set of options, all in one container."""
+    script = "sh /plugins-local/bootstrap.sh"
+    return subprocess.run(
         [
             "docker",
             "run",
+            "--quiet",
             "--rm",
-            "--network",
-            "none",
-            "--entrypoint",
-            "/usr/local/bin/localghost-bootstrap",
-            tag,
-            "--root-path=/tmp/root",
-            "--signer-path=/tmp/signer",
-            "--print-root",
+            "--network=none",
+            "--security-opt=label=disable",
+            f"--volume={PLUGINS}:/plugins-local:ro",
+            "--entrypoint=/bin/sh",
+            TRAEFIK_IMAGE,
+            "-c",
+            "; ".join(f"{script} {options}" for options in attempts),
         ],
-        check=True,
+        check=False,
         capture_output=True,
+        text=True,
     )
 
-    assert result.stdout.startswith(b"-----BEGIN CERTIFICATE-----")
-    assert b"PRIVATE KEY" not in result.stdout
+
+def test_bootstrap_keeps_the_authority_that_is_there() -> None:
+    where = "--root-path=/tmp/root --signer-path=/tmp/signer"
+
+    result = bootstrap(f"{where} --print-root", f"{where} --print-root", where)
+
+    assert result.returncode == 0, result.stderr
+    first, end, second = result.stdout.partition("-----END CERTIFICATE-----\n")
+    assert first.startswith("-----BEGIN CERTIFICATE-----")
+    assert first + end == second
+    assert result.stderr.startswith("bootstrap complete (root SHA256:")
+    assert "PRIVATE KEY" not in result.stdout + result.stderr
+
+
+def test_bootstrap_says_what_went_wrong() -> None:
+    result = bootstrap("--suffix=two.labels --print-root")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == 'bootstrap failed: invalid DNS suffix "two.labels"\n'
+
+    result = bootstrap("--print-rot")
+
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == "unknown option: --print-rot\n"
 
 
 def test_tailscale_overlay_adds_unpublished_gateway_and_suffix_provider() -> None:
@@ -346,6 +391,8 @@ def test_tailscale_overlay_adds_unpublished_gateway_and_suffix_provider() -> Non
     assert "ports" not in gateway
     assert gateway["pull_policy"] == "build"
     assert gateway["read_only"] is True
+    # Docker would wait five seconds before it looks at a new gateway at all.
+    assert gateway["healthcheck"]["start_interval"] == "500ms"
     assert gateway["cap_drop"] == ["ALL"]
     assert gateway["security_opt"] == ["no-new-privileges:true"]
     assert set(gateway["networks"]) == {"localghost"}
@@ -535,9 +582,9 @@ def traefik_with_plugin(folder: Path) -> Iterator[Callable[[], set[str]]]:
         "--detach",
         "--security-opt=label=disable",
         "--publish=127.0.0.1::8080",
-        f"--volume={ROOT}/src/localghost/traefik_plugin:/plugins-local:ro",
+        f"--volume={PLUGINS}:/plugins-local:ro",
         f"--volume={folder}:/docker:ro",
-        "traefik:v3.7.7",
+        TRAEFIK_IMAGE,
         "--api.insecure=true",
         "--global.checknewversion=false",
         "--global.sendanonymoususage=false",
@@ -637,6 +684,27 @@ def hub_variants(registry: Path) -> Iterator[tuple[str, dict]]:
             LOCALGHOST_TAILSCALE_SUFFIX="tail1234",
         )
         yield name, model["services"]["traefik"]
+
+
+def test_every_hub_variant_runs_the_stock_traefik(tmp_path) -> None:
+    for name, traefik in hub_variants(tmp_path):
+        assert traefik["image"] == TRAEFIK_IMAGE, name
+        assert "build" not in traefik, name
+
+
+def test_every_hub_variant_starts_with_the_computer(tmp_path) -> None:
+    # That can be before someone's home folder is there, and Docker doesn't try again
+    # when it finds no source for a mount that it may not make one for.
+    for name, traefik in hub_variants(tmp_path):
+        mounts = {
+            mount["target"]: mount["bind"].get("create_host_path", True)
+            for mount in traefik["volumes"]
+            if mount["type"] == "bind"
+        }
+        assert mounts == {
+            "/var/run/docker.sock": True,
+            "/var/lib/localghost-registry": True,
+        }, name
 
 
 def test_every_hub_variant_keeps_up_with_what_starts_and_stops(tmp_path) -> None:

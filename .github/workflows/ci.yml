@@ -72,7 +72,7 @@ jobs:
       - name: Validate shell scripts
         run: |
           bash -n scripts/integration-test.sh
-          shellcheck scripts/integration-test.sh
+          shellcheck scripts/integration-test.sh src/localghost/traefik_plugin/bootstrap.sh
 
       - name: Check code and Compose contracts
         run: |

@@ -1,0 +1,10 @@
+displayName: Localghost Bootstrap
+type: provider
+import: github.com/SmileyChris/traefik-localghost-bootstrap
+summary: One-shot creation of the local certificate authority
+
+testData:
+  rootPath: /var/lib/localghost-root
+  signerPath: /var/lib/localghost-ca
+  suffix: localhost
+  resultPath: /tmp/root.pem

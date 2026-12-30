@@ -33,7 +33,7 @@ development app by hostname, so nothing needs its own port.
 
 ## Quick start
 
-You need Docker Engine or Docker Desktop, Docker Compose 5.x+,
+You need Docker Engine 25+ or Docker Desktop, Docker Compose 5.x+,
 [uv](https://docs.astral.sh/uv/getting-started/installation/), and
 port 80 available. From an application directory, run:
 

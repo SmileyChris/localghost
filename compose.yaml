@@ -2,11 +2,7 @@ name: localghost
 
 services:
   traefik:
-    build:
-      context: ./src/localghost
-      dockerfile: Dockerfile
-    image: localghost-traefik:${LOCALGHOST_IMAGE_TAG}
-    pull_policy: build
+    image: traefik:v3.7.7
     restart: unless-stopped
     command:
       - --api.dashboard=true
@@ -42,6 +38,14 @@ services:
       - 127.0.0.1:${LOCALGHOST_HTTP_PORT:-80}:80
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Traefik runs its plugins from source. Docker mustn't make up a folder for them
+      # when this one is gone.
+      - type: bind
+        source: ./src/localghost/traefik_plugin
+        target: /plugins-local
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - localghost
     labels:

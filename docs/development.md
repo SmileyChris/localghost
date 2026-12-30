@@ -10,15 +10,17 @@ needs none of it; start at the [home page](index.md) instead.
 - `examples/compose.yaml` supplies primary, secondary, and unlabelled fixtures.
 - `scripts/integration-test.sh` exercises the compatibility contract.
 - `src/localghost/` contains the packaged Click CLI, bundled hub Compose
-  definition, override generator, and source-loaded Traefik provider.
+  definition, override generator, and source-loaded Traefik plugins.
 - `pyproject.toml` and `uv.lock` define the build and locked development
   environment.
 - `.github/workflows/ci.yml` validates the project on Linux with Docker Compose
   5.1.4, which is the fixed CI baseline rather than a required user-side patch
   version.
 - `.github/dependabot.yml` proposes reviewed Python, Traefik, and GitHub Actions
-  updates. The pinned Caddy host-bridge image lives in `generator.py`, so review
-  it explicitly during dependency maintenance.
+  updates. For Traefik it changes only `compose.yaml`; the contract tests fail until
+  the packaged Compose files name the same version. The pinned Caddy host-bridge
+  image lives in `generator.py`, so review it explicitly during dependency
+  maintenance.
 
 - `src/localghost/guide_cards/` holds the text of `localghost guide`, written for
   AI agents. Update the matching card when behavior changes. Tests check that
@@ -39,8 +41,7 @@ configuration files. Consumers rely on the fixed `localghost` project and
 Resolve and validate both Compose files:
 
 ```sh
-LOCALGHOST_IMAGE_TAG="v$(uv run localghost --version)" \
-  docker compose -f compose.yaml config --quiet
+docker compose -f compose.yaml config --quiet
 COMPOSE_PROJECT_NAME=localghost-fixture-a \
   docker compose -f examples/compose.yaml config --quiet
 bash -n scripts/integration-test.sh
@@ -53,6 +54,11 @@ uv run pytest
 The pytest suite covers generator logic in isolation and exercises the CLI
 against resolved Compose models. It validates generated Compose, Dockerfile,
 host-bridge, extension, backup, and refusal behavior.
+
+Traefik interprets its plugins, and what it makes of them can differ from what
+`go test` compiled. So `tests/test_compose_contract.py` also runs the certificate
+provider and the bootstrap in the real Traefik. `hub up` notices when a bundled
+plugin changed, and replaces the hub.
 
 Review the fully rendered fixture configuration when changing interpolated
 labels:

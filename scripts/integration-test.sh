@@ -28,8 +28,6 @@ FORWARD_SERVER_PID=''
 FORWARD_STARTED=0
 PUBLIC_ROOT_FILE=''
 GHOST_REGISTRY_FILE=''
-LOCALGHOST_IMAGE_TAG="v$(uv run --frozen localghost --version)"
-export LOCALGHOST_IMAGE_TAG
 
 log() {
   printf '\n==> %s\n' "$*"
@@ -50,6 +48,22 @@ proxy_https() {
     LOCALGHOST_HTTPS_PORT="${HTTPS_PORT}" \
     docker compose -f "${PACKAGED_PROXY_COMPOSE_FILE}" \
     -f "${PROXY_HTTPS_COMPOSE_FILE}" "$@"
+}
+
+# The packaged files don't hold the plugins: localghost adds them as it starts a
+# service, so this does too.
+proxy_https_with_plugins() {
+  local service=$1
+  shift
+  uv run --frozen --project "${ROOT_DIR}" python -c '
+import sys
+from pathlib import Path
+
+from localghost.hub_plugins import compose_file
+
+print(compose_file(Path(sys.argv[1]), sys.argv[2]))
+' "${ROOT_DIR}/src/localghost/traefik_plugin" "${service}" \
+    | proxy_https -f - "$@"
 }
 
 app() {
@@ -474,8 +488,9 @@ log 'Enable HTTPS and verify the locally bootstrapped trust chain'
 proxy stop traefik
 proxy rm -f traefik
 PUBLIC_ROOT_FILE=$(mktemp)
-proxy_https run --rm bootstrap --print-root >"${PUBLIC_ROOT_FILE}"
-proxy_https up -d --force-recreate --wait --wait-timeout 90
+proxy_https_with_plugins bootstrap run --rm bootstrap --print-root \
+  >"${PUBLIC_ROOT_FILE}"
+proxy_https_with_plugins traefik up -d --force-recreate --wait --wait-timeout 90
 https_proxy_id=$(proxy_https ps -q traefik)
 assert_equal "127.0.0.1:${HTTPS_PORT}" \
   "$(docker port "${https_proxy_id}" 443/tcp)" 'HTTPS entrypoint publication'

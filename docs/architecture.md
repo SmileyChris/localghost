@@ -26,6 +26,19 @@ hub.
 Multiple applications—and multiple checkouts of the same application—can run
 at once when every checkout has a unique Compose project name.
 
+The hub runs the official Traefik image at a pinned version. What Localghost adds to
+it are plugins, which Traefik runs from their source: the ghost pages, the middleware
+that names clients, and the certificate provider. The CLI has Compose put them into the
+container when it creates it, as `configs`. Nothing of the package is mounted, so Docker
+can start the hub again when an upgrade has replaced the package, or when it is gone
+from uv's cache. A label on the container stands for the plugins' content, so Compose
+replaces the hub when one changed, and an upgrade that changed nothing in the hub leaves
+it running.
+
+What the hub does mount is the folder of remembered hostnames, from the state directory.
+If Docker started before that was there, as with a home directory that is unlocked
+later, `docker restart localghost-traefik-1` brings back the hub and its ghost pages.
+
 ## Request path
 
 For a request to `http://my-project.localhost`:
@@ -113,7 +126,9 @@ HTTP remains the baseline entrypoint. After `localghost trust install` adds the
 hub's public development root, the hub also publishes the `websecure`
 entrypoint on loopback and loads its local certificate provider. The private
 root and online signer stay in Docker volumes; only the public root is copied to
-host state and passed to trust-store tooling.
+host state and passed to trust-store tooling. The `bootstrap` container creates
+them. It has no network, runs once, and uses the hub's own image: another plugin does
+the work, and the hub never loads that one or sees the root's volume.
 
 Applications opt into HTTPS with a second, project-scoped router using the same
 hostname and backend service as the HTTP router. The secure router selects the

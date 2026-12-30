@@ -32,6 +32,7 @@ from . import (
     forwards,
     guide,
     health,
+    hub_plugins,
     picker,
     processes,
     registry,
@@ -205,7 +206,6 @@ from .trust import (
 )
 
 LOCALGHOST_VERSION = importlib.metadata.version("localghost")
-TRAEFIK_IMAGE = f"localghost-traefik:v{LOCALGHOST_VERSION}"
 GATEWAY_IMAGE = f"localghost-tailscale-gateway:v{LOCALGHOST_VERSION}"
 PROJECT_NAME = "localghost"
 # Everything `save` can persist; `run` cannot start a bare Dockerfile.
@@ -522,9 +522,7 @@ def hub_logs(follow: bool, tail: str) -> None:
             command.append("--follow")
         command.extend(["--tail", tail, "traefik"])
         try:
-            environment = os.environ.copy()
-            environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
-            result = subprocess.run(command, check=False, env=environment)
+            result = subprocess.run(command, check=False)
         except FileNotFoundError as exc:
             raise click.ClickException("docker is required") from exc
     if result.returncode:
@@ -536,13 +534,13 @@ def hub_logs(follow: bool, tail: str) -> None:
     "rebuild",
     "--rebuild",
     is_flag=True,
-    help="Rebuild the hub images before starting, even when they exist.",
+    help="Rebuild the tailnet gateway's image before starting, even when it exists.",
 )
 def hub_up(rebuild: bool) -> None:
     """Start the hub."""
     hub_http_port()
     was_running = proxy_is_running()
-    first_launch = not _managed_image_is_available()
+    first_launch = not registry.registry_dir().exists()
     title(welcome=first_launch)
     https_enabled = _ensure_https_or_warn() or _tailnet_forces_https()
     with suppress(TailscaleError):
@@ -3981,6 +3979,12 @@ def _change_hub(
                     str(resource_root / "proxy_compose_tailscale_https.yaml"),
                 ]
             command[-1:-1] = insertion
+        plugins = None
+        if action == "up":
+            plugins = hub_plugins.compose_file(
+                resource_root / "traefik_plugin", "traefik"
+            )
+            command[-1:-1] = ["--file", "-"]
         compose = command[:-1]
         if action == "down":
             # `bootstrap` sits behind a profile, so a plain `down` leaves its
@@ -3997,13 +4001,14 @@ def _change_hub(
             )
             if force_recreate:
                 command.append("--force-recreate")
-            # Hub images are tagged with the release version, so re-checking
-            # their build every time costs about a second and can change
-            # nothing. `--rebuild` covers editing the bundled sources.
-            required = [TRAEFIK_IMAGE]
-            if tailscale_state is not None:
-                required.append(GATEWAY_IMAGE)
-            if not rebuild and _images_are_built(*required):
+            # The gateway's image is tagged with the release version, so
+            # re-checking its build every time costs about a second and can
+            # change nothing. `--rebuild` covers editing the bundled sources.
+            if (
+                tailscale_state is not None
+                and not rebuild
+                and _images_are_built(GATEWAY_IMAGE)
+            ):
                 command.append("--no-build")
         # A hub of an earlier version gives open pages ten seconds to finish.
         command.extend(["--timeout", "2"])
@@ -4036,13 +4041,18 @@ def _change_hub(
             else:
                 environment["LOCALGHOST_REGISTRY_DIR"] = str(registry.registry_dir())
             if (
-                action == "up"
+                plugins is not None
                 and not (force_recreate or rebuild)
-                and _hub_is_in_place(compose, environment)
+                and _hub_is_in_place(compose, plugins, environment)
             ):
                 return
             result = subprocess.run(
-                command, check=False, capture_output=True, text=True, env=environment
+                command,
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                env=environment,
+                input=plugins,
             )
         except FileNotFoundError as exc:
             raise click.ClickException("docker is required") from exc
@@ -4097,7 +4107,9 @@ def _change_hub(
         health.wait_until_routed()
 
 
-def _hub_is_in_place(compose: list[str], environment: dict[str, str]) -> bool:
+def _hub_is_in_place(
+    compose: list[str], plugins: str, environment: dict[str, str]
+) -> bool:
     """Whether the hub runs just as `up` would have it, which leaves nothing to do.
 
     `up --wait` takes half a second to find that out, and every run waits for it.
@@ -4129,8 +4141,9 @@ def _hub_is_in_place(compose: list[str], environment: dict[str, str]) -> bool:
         [*compose, "config", "--hash", "*"],
         check=False,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=environment,
+        input=plugins,
     )
     return wanted.returncode == 0 and sorted(wanted.stdout.splitlines()) == sorted(
         container for container, *_ in found
@@ -4182,7 +4195,7 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
             resource_root / "proxy_compose_tailscale.yaml",
             resource_root / "proxy_compose_tailscale_https.yaml",
         ]
-        # Build progress goes to stdout, which must carry only the public root.
+        # Only the public root may go to stdout.
         command = [
             "docker",
             "compose",
@@ -4195,6 +4208,8 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
             command.extend(["--file", str(compose_file)])
         command.extend(
             [
+                "--file",
+                "-",
                 "run",
                 "--rm",
                 "bootstrap",
@@ -4207,9 +4222,16 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
         environment = os.environ.copy()
         environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
+        plugins = hub_plugins.compose_file(
+            resource_root / "traefik_plugin", "bootstrap"
+        )
         try:
             result = subprocess.run(
-                command, check=False, capture_output=True, env=environment
+                command,
+                check=False,
+                capture_output=True,
+                env=environment,
+                input=plugins.encode(),
             )
         except FileNotFoundError as exc:
             raise TailscaleError("docker is required") from exc
@@ -4382,11 +4404,6 @@ def _https_configured() -> bool:
     return _public_root_path().is_file() and _trust_marker().is_file()
 
 
-def _managed_image_is_available() -> bool:
-    """Use Docker's image cache as the first-launch cue for interactive feedback."""
-    return _images_are_built(TRAEFIK_IMAGE)
-
-
 def _images_are_built(*names: str) -> bool:
     """Report whether every named image already exists locally."""
     try:
@@ -4489,7 +4506,7 @@ def _bootstrap_public_root() -> PublicCertificate:
         command = [
             "docker",
             "compose",
-            # Build progress goes to stdout, which must carry only the root.
+            # Only the public root may go to stdout.
             "--progress",
             "quiet",
             "--project-name",
@@ -4498,16 +4515,19 @@ def _bootstrap_public_root() -> PublicCertificate:
             str(resource_root / "proxy_compose.yaml"),
             "--file",
             str(resource_root / "proxy_compose_https.yaml"),
+            "--file",
+            "-",
             "run",
             "--rm",
             "bootstrap",
             "--print-root",
         ]
-        environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = f"v{LOCALGHOST_VERSION}"
+        plugins = hub_plugins.compose_file(
+            resource_root / "traefik_plugin", "bootstrap"
+        )
         try:
             result = subprocess.run(
-                command, check=False, capture_output=True, env=environment
+                command, check=False, capture_output=True, input=plugins.encode()
             )
         except FileNotFoundError as exc:
             raise click.ClickException("docker is required") from exc

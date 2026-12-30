@@ -1674,6 +1674,7 @@ def test_run_proxy_names_every_file_before_the_action(
         "proxy_compose.yaml",
         *(["proxy_compose_https.yaml"] if https_enabled else []),
         "proxy_compose_tailscale.yaml",
+        *(["-"] if action == "up" else []),
     ]
     assert ("--profile" in options) is (action == "down")
     assert not {"--file", "--profile"} & set(command[len(options) :])
@@ -1764,7 +1765,6 @@ def test_hub_up_notes_a_public_suffix(monkeypatch) -> None:
     monkeypatch.setattr(cli_module, "_https_configured", lambda: False)
     monkeypatch.setattr(cli_module, "_ensure_https_or_warn", lambda: False)
     monkeypatch.setattr(cli_module, "proxy_is_running", lambda: False)
-    monkeypatch.setattr(cli_module, "_managed_image_is_available", lambda: True)
     events: list = []
     monkeypatch.setattr(
         cli_module, "_run_proxy", lambda *args, **kwargs: events.append(kwargs)

@@ -91,7 +91,7 @@ def test_any_other_hub_is_started_or_put_right(hub, running, wanted, status) -> 
 
     cli_module._run_proxy("up")
 
-    assert [command[6:9] for command in docker.changes] == [
+    assert [command[8:11] for command in docker.changes] == [
         ["up", "--detach", "--wait"]
     ]
 

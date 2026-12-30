@@ -23,13 +23,20 @@ uses [Semantic Versioning](https://semver.org/).
 - `status` and `sessions list` ask Docker about all Compose projects at once, not
   several times about each. With five of them running, both take a third of the time.
 - The hub starts in one or two seconds, where it took five or six, and is away for
-  about as long when an upgrade replaces it.
+  about as long when an upgrade replaces it. This needs Docker Engine 25, as `run` has
+  since 4.8.0.
 - Stopping or replacing the hub no longer takes ten seconds more while a page is open
   that reloads by itself, or while anything else is still being answered. It waits a
   second for that, or two for a hub of an earlier version.
 - An idle hub leaves Docker alone. With trusted HTTPS on, it asked four times a second
   what runs, and eight times with tailnet hosting. That kept Docker and the hub busy
   with 8% to 40% of a processor core. Now Docker tells the hub of each change.
+- The hub is the official Traefik image, with localghost's plugins put into its
+  container. Nothing is built for it any longer. The first `hub up` on a machine takes
+  6 seconds, where it took 25, and leaves no Go toolchain in Docker's build cache,
+  which was 755 MB. Only tailnet hosting still builds an image, for its gateway.
+- An upgrade replaces the hub only if something in it changed. The images of earlier
+  versions are no longer used; `docker image ls localghost-traefik` lists them.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

@@ -108,12 +108,13 @@ def compose_command(commands: list[list[str]]) -> list[str]:
 
 
 def start_recorder(monkeypatch, tmp_path, *, images_present: bool):
-    """Record the commands a `localghost hub up` run issues."""
+    """Record the commands a `localghost hub up` issues for a hub on the tailnet."""
     (tmp_path / "rootCA.pem").write_bytes(CERTIFICATE_PEM)
     (tmp_path / "https-enabled").touch()
     commands: list[list[str]] = []
     monkeypatch.setattr(cli_module, "proxy_is_running", lambda: True)
     monkeypatch.setattr(cli_module, "active_routes", lambda: [])
+    monkeypatch.setattr(cli_module, "load_tailscale_state", _tailnet_state)
 
     def run(command, **kwargs):
         commands.append(command)
@@ -134,12 +135,12 @@ def test_start_does_not_rebuild_images_that_already_exist(
     )
 
     assert result.exit_code == 0, result.output
-    # Hub images are tagged with the release version, so re-checking the build
-    # of an image that already exists is pure latency.
+    # The gateway's image is tagged with the release version, so re-checking the
+    # build of one that already exists is pure latency.
     assert "--no-build" in compose_command(commands)
 
 
-def test_start_builds_when_a_hub_image_is_missing(monkeypatch, tmp_path) -> None:
+def test_start_builds_the_gateway_when_it_is_missing(monkeypatch, tmp_path) -> None:
     commands = start_recorder(monkeypatch, tmp_path, images_present=False)
 
     result = CliRunner().invoke(
@@ -150,7 +151,7 @@ def test_start_builds_when_a_hub_image_is_missing(monkeypatch, tmp_path) -> None
     assert "--no-build" not in compose_command(commands)
 
 
-def test_rebuild_forces_a_build_of_existing_images(monkeypatch, tmp_path) -> None:
+def test_rebuild_forces_a_build_of_an_existing_image(monkeypatch, tmp_path) -> None:
     commands = start_recorder(monkeypatch, tmp_path, images_present=True)
 
     result = CliRunner().invoke(
@@ -161,30 +162,20 @@ def test_rebuild_forces_a_build_of_existing_images(monkeypatch, tmp_path) -> Non
     assert "--no-build" not in compose_command(commands)
 
 
-def test_start_checks_the_gateway_image_while_tailnet_hosting_is_on(
+def test_the_gateway_is_the_only_image_that_is_looked_for(
     monkeypatch, tmp_path
 ) -> None:
-    state = TailscaleState(
-        tailnet="example.com",
-        suffix="tailwork",
-        gateway_ips=("100.64.0.10",),
-        previous_split_dns={},
-    )
     commands = start_recorder(monkeypatch, tmp_path, images_present=True)
-    monkeypatch.setattr(cli_module, "load_tailscale_state", lambda: state)
 
     result = CliRunner().invoke(
         cli, ["hub", "up"], env={"LOCALGHOST_STATE_DIR": str(tmp_path)}
     )
 
     assert result.exit_code == 0, result.output
-    inspected = [
-        command for command in commands if command[:3] == ["docker", "image", "inspect"]
+    gateway = f"localghost-tailscale-gateway:v{cli_module.LOCALGHOST_VERSION}"
+    assert [command for command in commands if "image" in command] == [
+        ["docker", "image", "inspect", gateway]
     ]
-    assert any(
-        f"localghost-tailscale-gateway:v{cli_module.LOCALGHOST_VERSION}" in command
-        for command in inspected
-    )
 
 
 def test_interactive_start_can_enable_https(monkeypatch) -> None:
@@ -193,7 +184,6 @@ def test_interactive_start_can_enable_https(monkeypatch) -> None:
     monkeypatch.setattr("localghost.cli._is_interactive", lambda no_input: True)
     monkeypatch.setattr("localghost.cli.shutil.which", lambda name: "mkcert")
     monkeypatch.setattr("localghost.cli._enable_https", lambda: enabled.append(True))
-    monkeypatch.setattr("localghost.cli._managed_image_is_available", lambda: False)
     monkeypatch.setattr("localghost.cli._run_proxy", lambda *args, **kwargs: None)
     monkeypatch.setattr("localghost.cli.proxy_is_running", lambda: False)
     monkeypatch.setattr("localghost.cli.active_routes", lambda: [])
@@ -656,27 +646,6 @@ def test_bootstrap_writes_public_root_atomically(monkeypatch, tmp_path) -> None:
     assert command[-4:] == ["run", "--rm", "bootstrap", "--print-root"]
 
 
-def test_bootstrap_names_the_versioned_hub_image(monkeypatch, tmp_path) -> None:
-    captured = {}
-
-    def run(arguments, **kwargs):
-        captured["env"] = kwargs.get("env")
-        return CompletedProcess(arguments, 0, CERTIFICATE_PEM, b"")
-
-    monkeypatch.setattr("localghost.cli.subprocess.run", run)
-    monkeypatch.setattr(
-        "localghost.cli._proxy_resource_directory", lambda: nullcontext(tmp_path)
-    )
-    monkeypatch.setenv("LOCALGHOST_STATE_DIR", str(tmp_path / "state"))
-
-    cli_module._bootstrap_public_root()
-
-    # The bootstrap job runs the hub image, so its tag has to be resolvable.
-    assert captured["env"]["LOCALGHOST_IMAGE_TAG"] == (
-        f"v{cli_module.LOCALGHOST_VERSION}"
-    )
-
-
 @pytest.mark.parametrize(
     ("result", "message"),
     [
@@ -717,8 +686,8 @@ def test_state_directory_honors_xdg_state_home(monkeypatch, tmp_path) -> None:
 
 
 def test_copy_resource_tree_materializes_a_file(tmp_path) -> None:
-    source = Path(cli_module.__file__).with_name("Dockerfile")
-    destination = tmp_path / "nested" / "Dockerfile"
+    source = Path(cli_module.__file__).with_name("proxy_compose.yaml")
+    destination = tmp_path / "nested" / "proxy_compose.yaml"
 
     cli_module._copy_resource_tree(source, destination)
 

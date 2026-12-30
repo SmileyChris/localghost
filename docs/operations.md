@@ -16,9 +16,14 @@ idempotent: running it again reconciles the existing `localghost` Compose
 project rather than creating another hub, and waits for Traefik to become
 healthy.
 
-Hub images are tagged with the CLI's version, so a reconcile reuses the images
-it already has rather than re-checking their build. After editing the bundled
-Traefik plugin or gateway sources, ask for them to be rebuilt:
+The hub is the official Traefik image, with localghost's plugins put into its
+container. Docker can start it again without localghost, also when the package is
+gone from uv's cache.
+
+Only [tailnet hosting](tailscale.md) needs an image that is built on this machine,
+for its gateway. It is tagged with the CLI's version, so a reconcile reuses the one
+it already has rather than re-checking its build. After editing the bundled gateway
+sources, ask for it to be rebuilt:
 
 ```sh
 uvx localghost hub up --rebuild
@@ -278,8 +283,9 @@ uvx --refresh localghost hub up
 ```
 
 The top-level project name and shared network name are fixed, so the new bundled
-configuration updates the existing hub. Consumer containers belong to other
-Compose projects and are not recreated or restarted.
+configuration updates the existing hub. That replaces its container if anything in
+it changed, and requests go unanswered for one to three seconds. Consumer containers
+belong to other Compose projects and are not recreated or restarted.
 
 When stronger source immutability is required, use a reviewed package version,
 such as `uvx localghost@1.0.0`.
@@ -311,13 +317,13 @@ port (default `443`). Use the matching `https://` URL and allowlist that port.
 Contributors working from a clone can validate the resolved configuration:
 
 ```sh
-LOCALGHOST_IMAGE_TAG="v$(uv run localghost --version)" docker compose -f compose.yaml config
+docker compose -f compose.yaml config
 ```
 
 To confirm the actual host binding of a running local checkout:
 
 ```sh
-container_id=$(LOCALGHOST_IMAGE_TAG="v$(uv run localghost --version)" docker compose -f compose.yaml ps -q traefik)
+container_id=$(docker compose -f compose.yaml ps -q traefik)
 docker port "$container_id" 80/tcp
 ```
 

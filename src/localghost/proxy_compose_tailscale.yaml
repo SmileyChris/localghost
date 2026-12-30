@@ -88,6 +88,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 90s
+      start_interval: 500ms
     volumes:
       - localghost-tailscale-state:/var/lib/localghost-tailscale
     networks:

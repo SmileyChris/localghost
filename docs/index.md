@@ -7,8 +7,8 @@ applications friendly `.localhost` URLs.
 
 ## Quick start
 
-Requirements: Docker Engine or Docker Desktop, Docker Compose 5.x (CI tests
-5.1.4), [uv](https://docs.astral.sh/uv/getting-started/installation/), and
+Requirements: Docker Engine 25 or newer, or Docker Desktop; Docker Compose 5.x (CI
+tests 5.1.4); [uv](https://docs.astral.sh/uv/getting-started/installation/); and
 loopback port 80 available.
 
 From an application directory, run:
