@@ -24,6 +24,8 @@ STARTING_SECONDS = 30.0
 # A hub that an older localghost started takes in what changes in Docker every two
 # seconds at most.
 _DROPPED_SECONDS = 3.0
+# This usually takes a few tenths of a second. A slow machine may need longer.
+_ROUTED_SECONDS = 5.0
 
 RESPONDING = "responding"
 STARTING = "starting"
@@ -124,6 +126,17 @@ def wait_until_dropped(hostnames: list[str]) -> None:
         if not any(name in routes for name in names):
             return
         time.sleep(0.05)
+
+
+def wait_until_routed() -> None:
+    """Wait for a hub that has just come up to have routes.
+
+    Traefik leaves out a container until it is healthy, and the hub's own is one. The
+    middleware that every route passes is defined there, so no name works before.
+    """
+    deadline = time.monotonic() + _ROUTED_SECONDS
+    while _hub_routes() == "404 page not found\n" and time.monotonic() < deadline:
+        time.sleep(0.02)
 
 
 def _hub_routes() -> str:

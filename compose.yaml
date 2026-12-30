@@ -33,7 +33,9 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      # Docker waits five seconds before its first check of a new container, unless told.
+      start_period: 30s
+      start_interval: 250ms
     ports:
       - 127.0.0.1:${LOCALGHOST_HTTP_PORT:-80}:80
     volumes:

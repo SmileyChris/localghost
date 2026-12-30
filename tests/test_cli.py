@@ -332,6 +332,30 @@ def test_hub_up_starts_the_hub(monkeypatch) -> None:
     assert started == ["up"]
 
 
+@pytest.mark.parametrize(
+    ("action", "status", "waits"), [("up", 0, 1), ("up", 1, 0), ("down", 0, 0)]
+)
+def test_a_hub_that_has_come_up_is_ready_once_it_has_routes(
+    monkeypatch, action, status, waits
+) -> None:
+    seen = []
+
+    def run(command, **kwargs):
+        if action in command:
+            seen.append(action)
+        return CompletedProcess(command, status if action in command else 0, "", "")
+
+    monkeypatch.setattr("localghost.cli.subprocess.run", run)
+    monkeypatch.setattr(
+        "localghost.health.wait_until_routed", lambda: seen.append("routed")
+    )
+
+    result = CliRunner().invoke(cli, ["hub", action])
+
+    assert result.exit_code == status, result.output
+    assert seen == [action] + ["routed"] * waits
+
+
 def test_hub_logs_streams_the_traefik_container(monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(

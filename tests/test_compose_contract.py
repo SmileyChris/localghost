@@ -476,6 +476,15 @@ def test_every_hub_variant_keeps_up_with_what_starts_and_stops(tmp_path) -> None
         assert "--serverstransport.forwardingtimeouts.dialtimeout=3s" in command, name
 
 
+def test_every_hub_variant_is_quick_to_start(tmp_path) -> None:
+    # Docker would wait five seconds before it looks at a new hub at all.
+    for name, traefik in hub_variants(tmp_path):
+        health = traefik["healthcheck"]
+        assert (health["start_interval"], health["start_period"]) == ("250ms", "30s"), (
+            name
+        )
+
+
 def test_every_hub_variant_names_this_machine_as_loopback(tmp_path) -> None:
     for name, traefik in hub_variants(tmp_path):
         command = set(traefik["command"])

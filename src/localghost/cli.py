@@ -4074,6 +4074,8 @@ def _change_hub(
         if detail:
             warning("Hub command failed", [detail])
         raise click.exceptions.Exit(result.returncode)
+    if action == "up":
+        health.wait_until_routed()
 
 
 # While Compose replaces a container, the new one has the old one's ID in front

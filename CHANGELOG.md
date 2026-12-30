@@ -19,6 +19,8 @@ uses [Semantic Versioning](https://semver.org/).
 - The route of an application is there a tenth of a second after the application
   listens, for one that takes up to two minutes to start. It could take a second, and
   ten once the application had been starting for half a minute.
+- The hub starts in one or two seconds, where it took five or six, and is away for
+  about as long when an upgrade replaces it.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

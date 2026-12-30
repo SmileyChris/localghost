@@ -91,3 +91,4 @@ def no_hub_to_ask(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(health, "ask", lambda hostname, *, secure: None)
     monkeypatch.setattr(health, "wait_until_dropped", lambda hostnames: None)
+    monkeypatch.setattr(health, "wait_until_routed", lambda: None)
