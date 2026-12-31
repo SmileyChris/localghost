@@ -10,7 +10,8 @@ needs none of it; start at the [home page](index.md) instead.
 - `examples/compose.yaml` supplies primary, secondary, and unlabelled fixtures.
 - `scripts/integration-test.sh` exercises the compatibility contract.
 - `src/localghost/` contains the packaged Click CLI, bundled hub Compose
-  definition, override generator, and source-loaded Traefik plugins.
+  definition, override generator, source-loaded Traefik plugins, and the sources of
+  the tailnet gateway.
 - `pyproject.toml` and `uv.lock` define the build and locked development
   environment.
 - `.github/workflows/ci.yml` validates the project on Linux with Docker Compose
@@ -19,8 +20,8 @@ needs none of it; start at the [home page](index.md) instead.
 - `.github/dependabot.yml` proposes reviewed Python, Traefik, and GitHub Actions
   updates. For Traefik it changes only `compose.yaml`; the contract tests fail until
   the packaged Compose files name the same version. The pinned Caddy host-bridge
-  image lives in `generator.py`, so review it explicitly during dependency
-  maintenance.
+  image lives in `generator.py`, and the tailnet gateway pins Go and its modules in
+  `tailscale_gateway/`, so review those explicitly during dependency maintenance.
 
 - `src/localghost/guide_cards/` holds the text of `localghost guide`, written for
   AI agents. Update the matching card when behavior changes. Tests check that
@@ -49,6 +50,7 @@ uv run ruff check .
 uv run pytest
 (cd src/localghost/traefik_plugin/src/github.com/SmileyChris/traefik-localghost-ca \
   && go test ./...)
+(cd src/localghost/tailscale_gateway && GOTOOLCHAIN=go1.26.3 go test ./...)
 ```
 
 The pytest suite covers generator logic in isolation and exercises the CLI
@@ -127,6 +129,26 @@ guard described above.
 
 CI should retain the default port-80 run because loopback publication on the
 public default is part of the release contract.
+
+## The tailnet gateway's image
+
+The gateway is the one part of the hub that is compiled. CI publishes its image on
+GitHub's registry, so users don't have to build it. The image's tag is a fingerprint of
+the gateway's sources, and this prints the whole name:
+
+```sh
+python src/localghost/gateway_image.py
+```
+
+On `main` and on release tags, CI publishes the image of that name unless there is one.
+It then downloads and starts it without signing in, on x86-64 and on ARM64, and only
+after that does a release go to PyPI.
+
+- Until a change to the gateway has been through CI on `main`, everyone who runs it
+  builds the image.
+- Released versions go on downloading theirs, so don't delete any from the registry.
+- When CI is denied the download, the image is private. Its settings are among the
+  repository's packages on GitHub.
 
 ## Fact-checking the agent guide
 
@@ -238,7 +260,7 @@ does not support account username-and-password uploads; use an API token.
 ## Release checklist
 
 1. Review dependency changes and security implications, including the Traefik
-   hub image and generated Caddy host-bridge image.
+   hub image, the generated Caddy host-bridge image, and the tailnet gateway's.
 2. Run static validation and the local integration suite. If the agent guide or
    the behavior it describes changed, [fact-check it](#fact-checking-the-agent-guide).
 3. Pilot two independent checkouts with unique Compose project names (e.g. two
@@ -281,10 +303,10 @@ does not support account username-and-password uploads; use an API token.
      --draft --title "localghost v<version>" --notes-file <release-notes.md>
    ```
 8. Pushing the tag publishes to PyPI: the `publish` job in `ci.yml` runs on
-   any `v*` tag once the integration job passes, builds on a clean checkout,
-   and uploads through Trusted Publishing from the `pypi` environment. Watch
-   that run rather than uploading by hand, and note that it rebuilds, so the
-   files on PyPI are not byte-identical to step 6's:
+   any `v*` tag once the integration job passes and the gateway's image can be
+   downloaded, builds on a clean checkout, and uploads through Trusted Publishing
+   from the `pypi` environment. Watch that run rather than uploading by hand, and
+   note that it rebuilds, so the files on PyPI are not byte-identical to step 6's:
    ```sh
    gh run list --commit "$(git rev-parse v<version>)"
    gh run watch <run-id>

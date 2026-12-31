@@ -96,12 +96,81 @@ jobs:
           uvx --isolated --from "${wheel}" localghost --help
           uvx --isolated --from "${wheel}" localghost hub up
           uvx --isolated --from "${wheel}" localghost hub down
+          # Another name than the published image has would make every user build it.
+          test "$(uvx --isolated --from "${wheel}" python -m localghost.gateway_image)" \
+            = "$(python3 src/localghost/gateway_image.py)"
 
       - name: Run integration suite
         run: ./scripts/integration-test.sh
 
+  gateway:
+    name: Tailnet gateway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/localghost/tailscale_gateway/go.mod
+          cache-dependency-path: src/localghost/tailscale_gateway/go.sum
+
+      - name: Test the gateway
+        working-directory: src/localghost/tailscale_gateway
+        run: go test ./...
+
+  # Never for a pull request, whose code could then replace an image that is in use.
+  gateway-image:
+    name: Publish the gateway image
+    needs: [unit, gateway]
+    if: >-
+      github.repository == 'SmileyChris/localghost' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Publish the image unless there is one of these sources
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          image=$(python3 src/localghost/gateway_image.py)
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${GITHUB_TOKEN}"
+          if docker buildx imagetools inspect "${image}"; then exit; fi
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --tag "${image}" --push \
+            --annotation "index:org.opencontainers.image.description=Serves localghost's local applications to the devices of a tailnet" \
+            src/localghost/tailscale_gateway
+
+  gateway-image-check:
+    name: Gateway image on ${{ matrix.runner }}
+    needs: gateway-image
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - name: Download and start the image without signing in
+        env:
+          IMAGE: ${{ needs.gateway-image.outputs.image }}
+        run: docker run --rm "${IMAGE}" --help
+
   publish:
-    needs: integration
+    needs: [integration, gateway-image-check]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     environment: pypi
