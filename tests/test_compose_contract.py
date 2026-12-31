@@ -379,7 +379,7 @@ def test_tailscale_overlay_adds_unpublished_gateway_and_suffix_provider() -> Non
         ROOT / "src" / "localghost" / "proxy_compose_https.yaml",
         ROOT / "src" / "localghost" / "proxy_compose_tailscale.yaml",
         ROOT / "src" / "localghost" / "proxy_compose_tailscale_https.yaml",
-        LOCALGHOST_IMAGE_TAG="test",
+        LOCALGHOST_GATEWAY_IMAGE="gateway:test",
         LOCALGHOST_TAILSCALE_SUFFIX="tail1234",
         LOCALGHOST_LOCALHOST_CA_MODE="tls",
         LOCALGHOST_TAILNET_CA_MODE="tls",
@@ -389,7 +389,9 @@ def test_tailscale_overlay_adds_unpublished_gateway_and_suffix_provider() -> Non
     # state volume stay keyed by the suffix.
     gateway = model["services"]["tailscale-gateway"]
     assert "ports" not in gateway
-    assert gateway["pull_policy"] == "build"
+    # Compose downloads the image unless it is there, and builds it if it can't.
+    assert (gateway["image"], gateway["pull_policy"]) == ("gateway:test", "missing")
+    assert gateway["build"]["context"].endswith("/src/localghost/tailscale_gateway")
     assert gateway["read_only"] is True
     # Docker would wait five seconds before it looks at a new gateway at all.
     assert gateway["healthcheck"]["start_interval"] == "500ms"
@@ -461,7 +463,7 @@ def test_public_suffix_tailscale_overlay_serves_http_only() -> None:
     model = compose_model(
         ROOT / "src" / "localghost" / "proxy_compose.yaml",
         ROOT / "src" / "localghost" / "proxy_compose_tailscale.yaml",
-        LOCALGHOST_IMAGE_TAG="test",
+        LOCALGHOST_GATEWAY_IMAGE="gateway:test",
         LOCALGHOST_TAILSCALE_SUFFIX="work",
         LOCALGHOST_TAILSCALE_NODE="t16",
         LOCALGHOST_LOCALHOST_CA_MODE="http",
@@ -679,7 +681,7 @@ def hub_variants(registry: Path) -> Iterator[tuple[str, dict]]:
     for name, files in variants.items():
         model = compose_model(
             *(ROOT / "src/localghost" / f"proxy_compose{file}.yaml" for file in files),
-            LOCALGHOST_IMAGE_TAG="test",
+            LOCALGHOST_GATEWAY_IMAGE="gateway:test",
             LOCALGHOST_REGISTRY_DIR=str(registry),
             LOCALGHOST_TAILSCALE_SUFFIX="tail1234",
         )

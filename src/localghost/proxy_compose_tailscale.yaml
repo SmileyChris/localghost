@@ -63,11 +63,12 @@ services:
       - traefik.http.middlewares.localghost-client.plugin.localghostClient.whoisURL=http://tailscale-gateway:41824/whois
 
   tailscale-gateway:
+    image: ${LOCALGHOST_GATEWAY_IMAGE:?LOCALGHOST_GATEWAY_IMAGE is required}
+    # Downloads the image unless it is there, and builds it if that fails.
+    pull_policy: missing
     build:
       context: ./tailscale_gateway
       dockerfile: Dockerfile
-    image: localghost-tailscale-gateway:${LOCALGHOST_IMAGE_TAG}
-    pull_policy: build
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

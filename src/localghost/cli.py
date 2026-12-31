@@ -27,6 +27,7 @@ import click
 from . import (
     forwarder,
     forwards,
+    gateway_image,
     guide,
     health,
     hub_plugins,
@@ -529,7 +530,7 @@ def hub_logs(follow: bool, tail: str) -> None:
     "rebuild",
     "--rebuild",
     is_flag=True,
-    help="Rebuild the tailnet gateway's image before starting, even when it exists.",
+    help="Build the tailnet gateway's image on this machine, even when there is one.",
 )
 def hub_up(rebuild: bool) -> None:
     """Start the hub."""
@@ -3996,15 +3997,8 @@ def _change_hub(
             )
             if force_recreate:
                 command.append("--force-recreate")
-            # The gateway's image is tagged with the release version, so
-            # re-checking its build every time costs about a second and can
-            # change nothing. `--rebuild` covers editing the bundled sources.
-            if (
-                tailscale_state is not None
-                and not rebuild
-                and _images_are_built(_gateway_image())
-            ):
-                command.append("--no-build")
+            if rebuild:
+                command.append("--build")
         # A hub of an earlier version gives open pages ten seconds to finish.
         command.extend(["--timeout", "2"])
 
@@ -4015,7 +4009,7 @@ def _change_hub(
         try:
             environment = os.environ.copy()
             if tailscale_state is not None:
-                environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
+                environment["LOCALGHOST_GATEWAY_IMAGE"] = _gateway_image(resource_root)
                 environment["LOCALGHOST_TAILSCALE_SUFFIX"] = tailscale_state.suffix
                 environment["LOCALGHOST_TAILSCALE_NODE"] = tailscale_state.node_label
                 # The tailnet overlay owns Traefik's command, so it also has
@@ -4215,7 +4209,7 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
             ]
         )
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
+        environment["LOCALGHOST_GATEWAY_IMAGE"] = _gateway_image(resource_root)
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
         plugins = hub_plugins.compose_file(
             resource_root / "traefik_plugin", "bootstrap"
@@ -4241,23 +4235,15 @@ def _bootstrap_tailnet_root(suffix: str) -> PublicCertificate:
         ) from exc
 
 
-def _image_tag() -> str:
-    """What the image that is built here is tagged with: localghost's version."""
-    from importlib.metadata import version
-
-    return f"v{version('localghost')}"
-
-
-def _gateway_image() -> str:
-    return f"localghost-tailscale-gateway:{_image_tag()}"
+def _gateway_image(resource_root: Path) -> str:
+    return gateway_image.image_name(resource_root / "tailscale_gateway")
 
 
 def _ensure_gateway_image(suffix: str) -> None:
-    """Build the gateway image ahead of enrollment when it is missing."""
-    if _images_are_built(_gateway_image()):
-        return
+    """Download the gateway image, or build it, ahead of enrollment."""
     with _proxy_resource_directory() as resource_root:
-        command = [
+        image = _gateway_image(resource_root)
+        build = [
             "docker",
             "compose",
             "--project-name",
@@ -4272,17 +4258,25 @@ def _ensure_gateway_image(suffix: str) -> None:
             "tailscale-gateway",
         ]
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
+        environment["LOCALGHOST_GATEWAY_IMAGE"] = image
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
-        try:
-            result = subprocess.run(
-                command, check=False, capture_output=True, env=environment
-            )
-        except FileNotFoundError as exc:
-            raise TailscaleError("docker is required") from exc
-    if result.returncode:
-        detail = (result.stderr or result.stdout).decode(errors="replace").strip()
-        raise TailscaleError(detail or "could not build the gateway image")
+        for command in (
+            ["docker", "image", "inspect", image],
+            ["docker", "pull", "--quiet", image],
+            build,
+        ):
+            if command is build:
+                info("It can't be downloaded; building it here takes a minute or more…")
+            try:
+                result = subprocess.run(
+                    command, check=False, capture_output=True, env=environment
+                )
+            except FileNotFoundError as exc:
+                raise TailscaleError("docker is required") from exc
+            if result.returncode == 0:
+                return
+    detail = (result.stderr or result.stdout).decode(errors="replace").strip()
+    raise TailscaleError(detail or "could not build the gateway image")
 
 
 def _bootstrap_tailscale_gateway(
@@ -4311,7 +4305,7 @@ def _bootstrap_tailscale_gateway(
             "--bootstrap",
         ]
         environment = os.environ.copy()
-        environment["LOCALGHOST_IMAGE_TAG"] = _image_tag()
+        environment["LOCALGHOST_GATEWAY_IMAGE"] = _gateway_image(resource_root)
         environment["LOCALGHOST_TAILSCALE_SUFFIX"] = suffix
         environment["LOCALGHOST_TAILSCALE_NODE"] = node
         try:
@@ -4408,19 +4402,6 @@ def _trust_fingerprint_path() -> Path:
 
 def _https_configured() -> bool:
     return _public_root_path().is_file() and _trust_marker().is_file()
-
-
-def _images_are_built(*names: str) -> bool:
-    """Report whether every named image already exists locally."""
-    try:
-        result = subprocess.run(
-            ["docker", "image", "inspect", *names],
-            check=False,
-            capture_output=True,
-        )
-    except FileNotFoundError:
-        return False
-    return result.returncode == 0
 
 
 def _ensure_https_or_warn() -> bool:

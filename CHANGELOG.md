@@ -36,9 +36,14 @@ uses [Semantic Versioning](https://semver.org/).
 - The hub is the official Traefik image, with localghost's plugins put into its
   container. Nothing is built for it any longer. The first `hub up` on a machine takes
   6 seconds, where it took 25, and leaves no Go toolchain in Docker's build cache,
-  which was 755 MB. Only tailnet hosting still builds an image, for its gateway.
-- An upgrade replaces the hub only if something in it changed. The images of earlier
-  versions are no longer used; `docker image ls localghost-traefik` lists them.
+  which was 755 MB.
+- Tailnet hosting downloads the image of its gateway, 9 MB from GitHub's registry. Each
+  machine built it, which took a minute or more, downloaded 150 MB, and left 1.3 GB in
+  the build cache. That still happens if the download fails, or for a processor other
+  than x86-64 and ARM64. `hub up --rebuild` builds it in any case.
+- An upgrade replaces the hub, and its tailnet gateway, only if something in it changed.
+  The images of earlier versions are no longer used; `docker image ls 'localghost-t*'`
+  lists them.
 - localghost needs `ruamel.yaml` 0.18.15 or newer, for what `save --extend` now
   keeps of a file.
 

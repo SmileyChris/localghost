@@ -58,6 +58,10 @@ An unpinned `uvx localghost` invocation may reuse a cached release. Use
 published release. Dependency update pull requests should be reviewed and pass
 the integration suite before release.
 
+[Tailnet hosting](tailscale.md) also runs a program that is not in the package: the
+gateway's image, which this repository's CI builds and publishes on GitHub. The package
+has the sources, and `localghost hub up --rebuild` builds the image from those instead.
+
 ## Application responsibility
 
 Opting into Traefik makes a container reachable from local browsers through the

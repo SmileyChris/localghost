@@ -20,10 +20,11 @@ The hub is the official Traefik image, with localghost's plugins put into its
 container. Docker can start it again without localghost, also when the package is
 gone from uv's cache.
 
-Only [tailnet hosting](tailscale.md) needs an image that is built on this machine,
-for its gateway. It is tagged with the CLI's version, so a reconcile reuses the one
-it already has rather than re-checking its build. After editing the bundled gateway
-sources, ask for it to be rebuilt:
+With [tailnet hosting](tailscale.md), the hub has a gateway too. Its image is
+`ghcr.io/smileychris/localghost-tailscale-gateway`, which localghost's CI publishes for
+x86-64 and ARM64. Docker downloads it, 9 MB, when it isn't there yet. If that fails, it
+builds the image from the sources in the package, which takes a minute or more. To have
+it built on your machine in any case, run:
 
 ```sh
 uvx localghost hub up --rebuild
@@ -284,8 +285,9 @@ uvx --refresh localghost hub up
 
 The top-level project name and shared network name are fixed, so the new bundled
 configuration updates the existing hub. That replaces its container if anything in
-it changed, and requests go unanswered for one to three seconds. Consumer containers
-belong to other Compose projects and are not recreated or restarted.
+it changed, and requests go unanswered for one to three seconds. The same goes for the
+tailnet gateway, which then needs a few seconds more to log in again. Consumer
+containers belong to other Compose projects and are not recreated or restarted.
 
 When stronger source immutability is required, use a reviewed package version,
 such as `uvx localghost@1.0.0`.

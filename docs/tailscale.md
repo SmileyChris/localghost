@@ -123,10 +123,10 @@ be passed as `--suffix` deliberately. Choose a private label such as
 
 Share performs four bounded operations:
 
-1. bootstraps the localhost and tailnet HTTPS authorities and builds the
-   gateway image;
-2. creates a single-use, ten-minute auth key — after the build, so a slow
-   first build cannot outlive it — and enrolls a persistent tagged
+1. bootstraps the localhost and tailnet HTTPS authorities and downloads the
+   gateway's image, or [builds it](operations.md#start-or-reconcile) if it can't;
+2. creates a single-use, ten-minute auth key — after that, so a slow download
+   or build cannot outlive it — and enrolls a persistent tagged
    `localghost-<machine>` userspace node, named after this machine's tailnet
    name (its hostname when the `tailscale` CLI is unavailable);
 3. adds [split DNS](https://tailscale.com/docs/reference/dns-in-tailscale) for

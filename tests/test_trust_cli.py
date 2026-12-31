@@ -1,5 +1,4 @@
 from contextlib import nullcontext
-from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -106,77 +105,6 @@ def test_default_command_uses_configured_https_and_custom_port(
 
 def compose_command(commands: list[list[str]]) -> list[str]:
     return next(command for command in commands if command[:2] == ["docker", "compose"])
-
-
-def start_recorder(monkeypatch, tmp_path, *, images_present: bool):
-    """Record the commands a `localghost hub up` issues for a hub on the tailnet."""
-    (tmp_path / "rootCA.pem").write_bytes(CERTIFICATE_PEM)
-    (tmp_path / "https-enabled").touch()
-    commands: list[list[str]] = []
-    monkeypatch.setattr(cli_module, "proxy_is_running", lambda: True)
-    monkeypatch.setattr(cli_module, "active_routes", lambda: [])
-    monkeypatch.setattr(cli_module, "load_tailscale_state", _tailnet_state)
-
-    def run(command, **kwargs):
-        commands.append(command)
-        code = 0 if images_present or command[:2] != ["docker", "image"] else 1
-        return CompletedProcess(command, code, "", "")
-
-    monkeypatch.setattr(cli_module.subprocess, "run", run)
-    return commands
-
-
-def test_start_does_not_rebuild_images_that_already_exist(
-    monkeypatch, tmp_path
-) -> None:
-    commands = start_recorder(monkeypatch, tmp_path, images_present=True)
-
-    result = CliRunner().invoke(
-        cli, ["hub", "up"], env={"LOCALGHOST_STATE_DIR": str(tmp_path)}
-    )
-
-    assert result.exit_code == 0, result.output
-    # The gateway's image is tagged with the release version, so re-checking the
-    # build of one that already exists is pure latency.
-    assert "--no-build" in compose_command(commands)
-
-
-def test_start_builds_the_gateway_when_it_is_missing(monkeypatch, tmp_path) -> None:
-    commands = start_recorder(monkeypatch, tmp_path, images_present=False)
-
-    result = CliRunner().invoke(
-        cli, ["hub", "up"], env={"LOCALGHOST_STATE_DIR": str(tmp_path)}
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "--no-build" not in compose_command(commands)
-
-
-def test_rebuild_forces_a_build_of_an_existing_image(monkeypatch, tmp_path) -> None:
-    commands = start_recorder(monkeypatch, tmp_path, images_present=True)
-
-    result = CliRunner().invoke(
-        cli, ["hub", "up", "--rebuild"], env={"LOCALGHOST_STATE_DIR": str(tmp_path)}
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "--no-build" not in compose_command(commands)
-
-
-def test_the_gateway_is_the_only_image_that_is_looked_for(
-    monkeypatch, tmp_path
-) -> None:
-    commands = start_recorder(monkeypatch, tmp_path, images_present=True)
-
-    result = CliRunner().invoke(
-        cli, ["hub", "up"], env={"LOCALGHOST_STATE_DIR": str(tmp_path)}
-    )
-
-    assert result.exit_code == 0, result.output
-    gateway = f"localghost-tailscale-gateway:v{version('localghost')}"
-    assert [command for command in commands if "image" in command] == [
-        ["docker", "image", "inspect", gateway]
-    ]
 
 
 def test_interactive_start_can_enable_https(monkeypatch) -> None:
@@ -784,48 +712,6 @@ def _record_runs(monkeypatch, *, returncode: int = 0, stderr: bytes = b""):
 
     monkeypatch.setattr(cli_module.subprocess, "run", run)
     return commands
-
-
-def test_ensure_gateway_image_skips_a_built_image(monkeypatch) -> None:
-    monkeypatch.setattr(cli_module, "_images_are_built", lambda *names: True)
-    commands = _record_runs(monkeypatch)
-
-    cli_module._ensure_gateway_image("tailwork")
-
-    assert commands == []
-
-
-def test_ensure_gateway_image_builds_only_the_gateway(monkeypatch) -> None:
-    monkeypatch.setattr(cli_module, "_images_are_built", lambda *names: False)
-    commands = _record_runs(monkeypatch)
-
-    cli_module._ensure_gateway_image("tailwork")
-
-    assert commands[-1][-2:] == ["build", "tailscale-gateway"]
-    assert any("proxy_compose_tailscale.yaml" in item for item in commands[-1])
-
-
-def test_ensure_gateway_image_reports_a_failed_build(monkeypatch) -> None:
-    from localghost.tailscale import TailscaleError
-
-    monkeypatch.setattr(cli_module, "_images_are_built", lambda *names: False)
-    _record_runs(monkeypatch, returncode=1, stderr=b"no space left")
-
-    with pytest.raises(TailscaleError, match="no space left"):
-        cli_module._ensure_gateway_image("tailwork")
-
-
-def test_ensure_gateway_image_requires_docker(monkeypatch) -> None:
-    from localghost.tailscale import TailscaleError
-
-    monkeypatch.setattr(cli_module, "_images_are_built", lambda *names: False)
-
-    def missing(command, **kwargs):
-        raise FileNotFoundError("docker")
-
-    monkeypatch.setattr(cli_module.subprocess, "run", missing)
-    with pytest.raises(TailscaleError, match="docker is required"):
-        cli_module._ensure_gateway_image("tailwork")
 
 
 def test_bootstrap_tailnet_root_error_paths(monkeypatch) -> None:

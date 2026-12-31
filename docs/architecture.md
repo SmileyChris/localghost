@@ -205,6 +205,11 @@ filesystem, no capabilities, no socket, and only the suffix authority's
 public material mounted. Both belong to the one `localghost` Compose project,
 so `localghost hub up`, `localghost hub down`, and reconciliation own them together.
 
+CI publishes that image, and the package has the sources to build it from where it
+can't be downloaded. Its tag is a fingerprint of those sources. So a checkout with an
+edited gateway runs that one and not the published one, and an upgrade that changed
+nothing in the gateway leaves it running.
+
 Because the image ships no shell, the gateway's Docker healthcheck is the
 gateway binary probing its own loopback health listener, which starts only
 after the tsnet node is enrolled and every tailnet listener is up.
